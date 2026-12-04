@@ -249,8 +249,20 @@ details summary{cursor:pointer;color:var(--mute);font-size:14px}
 .en { display: grid; grid-template-columns: 32px minmax(0, 1fr) minmax(0, 1fr); align-items: center; }
 .item-label, .slot-field { display: inline-flex; align-items: center; gap: 5px; vertical-align: middle; }
 .item-icon { flex: 0 0 24px; }
-.slot-field select { flex: 1; }
+.slot-field { width: 100%; }
+.gear-slot-button { width: 100%; min-width: 0; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 8px 10px; }
+.gear-slot-button::after { content: '⌄'; flex: 0 0 auto; color: var(--tc); font-size: 18px; }
+.eq-slot { display: grid; gap: 3px; font-size: 13px; color: var(--mute); position: relative; }
+.gear-silhouette { display: grid; place-items: center; width: 24px; height: 24px; color: var(--tc); font-size: 24px; line-height: 1; }
 .slot-stats { font-size: 13px; }
+.gear-menu { position: relative; z-index: 4; width: min(420px, 100%); max-width: calc(100vw - 52px); max-height: min(55vh, 420px); overflow: auto; margin-top: 6px; padding: 9px; color: var(--ink); background: var(--panel); border: 1px solid var(--tc); border-radius: 7px; box-shadow: 0 8px 24px #0009; }
+.gear-menu-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.gear-menu-close { min-width: 44px; min-height: 44px; padding: 6px 10px; }
+.gear-option { display: grid; grid-template-columns: 28px minmax(0,1fr); align-items: start; gap: 8px; width: 100%; margin-top: 5px; padding: 7px; text-align: left; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; }
+.gear-option.on { border-color: var(--up); box-shadow: inset 3px 0 var(--up); }
+.gear-option-info { display: grid; gap: 2px; min-width: 0; }
+.gear-option-info small { color: var(--mute); overflow-wrap: anywhere; }
+.gear-remove { width: 100%; margin-top: 7px; color: var(--tc); }
 .stock { margin: 0 0 16px; }
 .stock summary { font-weight: 800; color: var(--ink); }
 .stock ul, .shots ul { list-style: none; margin: 6px 0 0; padding: 0; }
@@ -274,6 +286,7 @@ details summary{cursor:pointer;color:var(--mute);font-size:14px}
   .then select { max-width: 100%; }
 }
 @media (max-width: 520px) {
+  .gear-menu { position: fixed; left: 10px; right: 10px; bottom: 10px; width: auto; max-width: none; max-height: min(65vh, 500px); margin: 0; }
   .cls { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .skb { grid-template-columns: 1fr auto; gap: 2px 6px; }
   .skb b { grid-column: 2; grid-row: 1; }
@@ -1189,6 +1202,14 @@ function istats(item) {
 }
 const sfmt=st=>Object.entries(st).map(([k,v])=>`+${v} ${SNS[k]}`).join(', ');
 let S,quiet=false,heroDirty=false,pendingSpecialization=null;
+let equipmentMenu=null;
+let equipmentHistoryOpen=false, equipmentMenuFocus=null;
+function closeEquipmentMenu() {
+  const target=equipmentMenu;
+  equipmentMenu=null;
+  if (equipmentHistoryOpen) { equipmentHistoryOpen=false; history.back(); }
+  return target;
+}
 const L=sk=>lvOf(S.xp[sk] || 0);
 const add=(o,k,n)=>{o[k]=(o[k]||0)+n};
 const has=o=>Object.entries(o).every(([k,q])=>(S.mat[k]||0)>=q);
@@ -1213,7 +1234,7 @@ function mineCheckpoint() {
 const gear=u=>S.gear.find(g=>g.u===u);
 const baseWeaponInterval=base=>WEAPON_INTERVALS[base]??UNARMED_INTERVAL;
 const weaponInterval=h=>WEAPON_INTERVALS[gear(h.eq.arma)?.b]??UNARMED_INTERVAL;
-const attackInterval=(h,stats=hs(h))=>weaponInterval(h)*10/Math.max(1,stats.spd);
+const attackInterval=(h,stats=hs(h),weapon=gear(h.eq.arma))=>(weapon?baseWeaponInterval(weapon.b):UNARMED_INTERVAL)*10/Math.max(1,stats.spd);
 const weaponTimingLabel=(h,stats=hs(h))=>{
   const item=gear(h.eq.arma),base=item?baseWeaponInterval(item.b):UNARMED_INTERVAL;
   return tr(`Intervalo de ataque: base ${numberLabel(base)} s · real ${numberLabel(attackInterval(h,stats))} s`,
@@ -1315,6 +1336,7 @@ const illustratedItems = new Set([
   'cajado1','cajado2','cetro','colete1','manto1','manto2',
   'aco','adaga','aljava','amuleto','anel','botas1','botas2','chave-mina',
   'cota','couro','elmo','escudo1','escudo2','grimorio','martelo','picareta2',
+  'placas1','placas2','placas3','cetro1','cetro3',
   'pocao','runa-astral','runa-brasa','runa-resina'
 ]);
 function itemIcon(key) {
@@ -1322,6 +1344,7 @@ function itemIcon(key) {
     ? `<img class="pixel-art item-icon" src="${artUrl('items',key)}" width="24" height="24" alt="">`
     : '';
 }
+function gearIcon(item) { return itemIcon(item.b+item.t) || '<span class="gear-silhouette" aria-hidden="true">◇</span>'; }
 function materialChip(key, quantity) {
   return `<span class="chip ${mc(key)}">${itemIcon(key) || '<i></i>'}${nm(key)} <b>${quantity}</b></span>`;
 }
@@ -1337,6 +1360,35 @@ function equipmentStock() {
   const entries = [...groups.values()].map(({item,count}) =>
     `<li>${itemIcon(item.b+item.t)}<span><b>${gearName(item)} ×${count}</b><small>${BASES[item.b].cls.map(c=>CL[c].n).join(', ')} · ${sfmt(istats(item))}${BASES[item.b].slot==='arma'?' · '+tr('ataque base ','base attack ')+numberLabel(baseWeaponInterval(item.b))+' s':''}</small></span></li>`);
   return `<details class="stock" open><summary>${tr('Inventário de equipamentos','Equipment inventory')}</summary><ul>${entries.join('')}</ul></details>`;
+}
+function equipmentVariantKey(item) {
+  return [item.b,item.t,item.rune||'',JSON.stringify(istats(item))].join('/');
+}
+function equipmentMenuMarkup(hero, slot, lockedRun) {
+  if (!equipmentMenu || equipmentMenu.heroId!==hero.id || equipmentMenu.slot!==slot) return '';
+  const current=gear(hero.eq[slot]), groups=new Map();
+  for (const item of S.gear) {
+    if (BASES[item.b].slot!==slot || !BASES[item.b].cls.includes(hero.cls)) continue;
+    const held=owner(item.u);
+    if (held && held!==hero) continue;
+    const key=equipmentVariantKey(item);
+    if (!groups.has(key)) groups.set(key,{item,items:[]});
+    groups.get(key).items.push(item);
+  }
+  const variants=[...groups.values()].sort((a,b)=>a.item.b.localeCompare(b.item.b)||a.item.t-b.item.t||(a.item.rune||'').localeCompare(b.item.rune||'')||a.item.u-b.item.u);
+  const rows=variants.map(({item,items})=>{
+    const selected=items.some(x=>x.u===hero.eq[slot]), free=items.filter(x=>!owner(x.u)).length;
+    const stats=istats(item), old=current?istats(current):{};
+    const change={...stats}; for(const [k,v] of Object.entries(old)) change[k]=(change[k]||0)-v;
+    const shown=Object.entries(change).filter(([,v])=>v).map(([k,v])=>`${v>0?'+':''}${v} ${SNS[k]}`).join(', ');
+    let timing='';
+    if(slot==='arma') {
+      const adjusted={...hs(hero)}; for(const [k,v] of Object.entries(old)) adjusted[k]-=v; for(const [k,v] of Object.entries(stats)) adjusted[k]+=v;
+      timing=`<small>${tr('Cadência base','Base cadence')} ${numberLabel(baseWeaponInterval(item.b))} s · ${tr('real','actual')} ${numberLabel(attackInterval(hero,adjusted,item))} s</small>`;
+    }
+    return `<button type="button" class="gear-option ${selected?'on':''}" data-eq-select="${item.u}" data-h="${hero.id}" data-slot="${slot}" ${lockedRun?'disabled':''} aria-pressed="${selected}">${gearIcon(item)}<span class="gear-option-info"><b>${gearName(item)}</b><small>${tr('Livre','Free')} ×${free}${selected?` · ${tr('Equipado','Equipped')}`:''}</small><small>${shown||tr('Sem mudança de atributos','No attribute change')}</small>${timing}</span></button>`;
+  }).join('');
+  return `<div class="gear-menu" role="dialog" aria-label="${tr('Bolsa de equipamentos','Equipment bag')}"><div class="gear-menu-head"><b>${hero.n} · ${slot==='arma'?tr('Arma','Weapon'):tr('Armadura','Armor')}</b><button type="button" class="gear-menu-close" data-eq-cancel="${hero.id}" aria-label="${tr('Fechar','Close')}">×</button></div>${rows||`<p class="hint">${tr('Nenhuma peça compatível livre.','No compatible equipment is free.')}</p>`}${current?`<button type="button" class="gear-remove" data-eq-remove="1" data-h="${hero.id}" data-slot="${slot}" ${lockedRun?'disabled':''}>${tr('Remover equipamento','Remove equipment')}</button>`:''}</div>`;
 }
 function renderTop(){const tot=Object.keys(SK).reduce((a,k)=>a+L(k),0);
   $('#kpis').innerHTML=`<div class="kpi"><b>${tot}</b><span>${tr("nível total", "total level")}</span></div><div class="kpi"><b>${S.best}</b><span>${S.best === 1 ? tr("andar concluído","floor cleared") : tr("andares concluídos","floors cleared")}</span></div><div class="kpi"><b>${S.heroes.length}/5</b><span>${tr("heróis", "heroes")}</span></div>`;
@@ -1373,16 +1425,16 @@ function vHerois(){const lockedRun=!!S.dg;
     const roleText = previewClass
       ? CL[previewClass].n + tr(' · prévia', ' · preview')
       : C.n + (h.cls === 'recruta' ? '' : ' · ' + (C.row === 'f' ? tr('frente', 'front') : tr('retaguarda', 'back')));
-    const opts=sl=>{const list=S.gear.filter(g=>BASES[g.b].slot===sl&&BASES[g.b].cls.includes(h.cls)&&(!owner(g.u)||owner(g.u)===h)).sort((a,b)=>b.t-a.t);
-      const equipped = gear(h.eq[sl]);
-      return`<span class="slot-field">${equipped ? itemIcon(equipped.b + equipped.t) : ''}<select data-h="${h.id}" data-slot="${sl}" ${lockedRun||h.cls==='recruta'?'disabled':''}><option value="">${h.cls==='recruta'?tr('Escolha a classe', 'Choose a class'):tr('Nada', 'None')}</option>${list.map(g=>`<option value="${g.u}" ${h.eq[sl]===g.u?'selected':''}>${gearName(g)}</option>`).join('')}</select></span>${equipped ? `<small class="slot-stats">${sfmt(istats(equipped))}</small>` : ''}`};
+    const opts=sl=>{const equipped = gear(h.eq[sl]), disabled=lockedRun||h.cls==='recruta';
+      const slotName=sl==='arma'?tr('Arma','Weapon'):tr('Armadura','Armor');
+      return`<div class="eq-slot"><b>${slotName}</b><span class="slot-field">${equipped ? gearIcon(equipped) : ''}<button type="button" class="gear-slot-button" data-eq-open="${sl}" data-h="${h.id}" aria-label="${slotName}: ${equipped?gearName(equipped):h.cls==='recruta'?tr('Escolha a classe','Choose a class'):tr('Nada','None')}" aria-haspopup="dialog" aria-expanded="${equipmentMenu?.heroId===h.id&&equipmentMenu.slot===sl}" ${disabled?'disabled':''}>${equipped?gearName(equipped):h.cls==='recruta'?tr('Escolha a classe','Choose a class'):tr('Nada','None')}</button></span>${equipped ? `<small class="slot-stats">${sfmt(istats(equipped))}</small>` : ''}${equipmentMenuMarkup(h,sl,disabled)}</div>`};
     return`<div class="hc" style="--c:${C.c}"><div class="hh"><div class="portrait">${unitSprite(previewClass || h.cls)}</div><div><b>${h.n}</b><span>${roleText}</span></div></div>
     <div class="xl"><span>${tr("Nível", "Level")}</span><div class="pg"><i style="width:${pct(h.xp)}%"></i></div><b>${lvOf(h.xp)}</b>${h.cls!=='recruta'?`<span>${C.n}</span><div class="pg"><i style="width:${pct(h.cx[h.cls]||0)}%"></i></div><b>${clv(h)}</b>`:''}</div>
     <div class="cls">${CLS.map(c=>`<button class="cb ${h.cls===c?'on':''} ${S.pend===h.id+':'+c?'pend':''}" style="--c:${CL[c].c}" data-h="${h.id}" data-cls="${c}" ${lockedRun||(h.cls!=='recruta'&&!S.respec)?'disabled':''}>${S.pend===h.id+':'+c?tr('Confirmar?', 'Confirm?'):CL[c].n}</button>`).join('')}</div>
     ${specializationPicker(h, lockedRun)}
     <p class="hint">${h.cls==='recruta'?(CL[S.pend?.startsWith(h.id + ':') ? S.pend.split(':')[1] : 'recruta'].d + ' ' + tr('Confirme para fixar a classe.', 'Confirm to lock in the class.')):C.d}</p>
     <details><summary>${tr("Atributos","Attributes")}</summary><div class="sts">${STATS.map(s=>{const m=mulOf(h,s);return`<div class="sc">${SNS[s]}<b>${st[s]}</b><em class="${m>1?'up':m<1?'dn':''}">×${m.toFixed(2)}</em></div>`}).join('')}</div>
-    </details><div class="eq"><label>${tr("Arma","Weapon")} ${opts('arma')}</label><label>${tr("Armadura","Armor")} ${opts('armadura')}</label></div><small class="weapon-timing">${weaponTimingLabel(h,st)}</small></div>`}).join('');
+    </details><div class="eq">${opts('arma')}${opts('armadura')}</div><small class="weapon-timing">${weaponTimingLabel(h,st)}</small></div>`}).join('');
   const locks=UNL.slice(S.heroes.length-2).map(f=>`<div class="lockd">${tr("Novo herói","New hero")}<br>${tr("após","after")} ${f} ${tr("andares concluídos","floors cleared")}</div>`).join('');
   return`<section class="panel" style="margin-bottom:16px"><div class="ph"><h2>${tr("Exército", "Roster")}</h2><small>${lockedRun?tr('Em expedição: classes e equipamento travados', 'Expedition underway. Classes and gear are locked.'):tr('Cada herói chega sem classe e você escolhe uma vez.', 'Choose a class for each new recruit.')}</small></div>${equipmentStock()}<div class="hs">${cards}${locks}</div></section>
   <details class="panel class-table"><summary>${tr("Multiplicadores por classe","Class multipliers")}</summary><p class="hint">${tr("Cada nível de classe soma +2% aos multiplicadores acima de ×1.", "Each class level adds 2% of the original multiplier to stats above ×1.")}</p><div class="scroll"><table><tr><th>${tr("Classe", "Class")}</th>${STATS.map(s=>`<th>${SNS[s]}</th>`).join('')}</tr>${CLS.map(c=>`<tr><td style="color:${CL[c].c}">${CL[c].n}</td>${STATS.map(s=>{const m=CL[c].m[s]??1;return`<td class="${m>1?'up':m<1?'dn':''}">×${m}</td>`}).join('')}</tr>`).join('')}</table></div>
@@ -1554,7 +1606,8 @@ function vMasmorra(){
   <p class="hint" style="margin-top:10px">${tr("Golens e espectros pedem magos. Morcegos pedem arqueiros. Xamãs ignoram a linha da frente e batem com magia.", "Mages handle golems and wraiths. Archers target evasive bats. Shamans can strike either row with magic.")}</p></section>`;
   return result + '<div class="split">' + (checkpoint ? departure + destinations : destinations + departure) + '</div>';
 }
-function render(){renderTop();activityCards();$('#view').innerHTML=S.tab==='oficios'?vOficios():S.tab==='herois'?vHerois():vMasmorra();heroDirty=false}
+function render(){renderTop();activityCards();$('#view').innerHTML=S.tab==='oficios'?vOficios():S.tab==='herois'?vHerois():vMasmorra();heroDirty=false;
+  if(equipmentMenu&&equipmentMenuFocus){const f=equipmentMenuFocus,selector=f.kind==='select'?`[data-eq-select="${f.value}"]`:f.kind==='remove'?`[data-eq-remove]`:`[data-eq-cancel="${f.value}"]`;$(selector)?.focus?.()}}
 
 function save(){S.last=Date.now();try{localStorage.setItem(saveKey,JSON.stringify(S))}catch(e){}}
 function load(){try{const v=JSON.parse(localStorage.getItem(saveKey));return v&&v.heroes?v:null}catch(e){return null}}
@@ -1567,9 +1620,17 @@ function catchUp(now){
   if(el>5000&&g.length)setTimeout(()=>toast(`${tr("Tempo fora","Time away")} · ${Math.round(off/60000)} min · ${g.join(', ')}`),300);
 }
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.disabled)return;const d=b.dataset;
+  if(d.eqOpen){equipmentMenu={heroId:Number(d.h),slot:d.eqOpen};equipmentMenuFocus=null;if(!equipmentHistoryOpen){history.pushState({...history.state,equipmentBag:true},'');equipmentHistoryOpen=true}render();($(`[data-eq-select][data-h="${d.h}"]`)||$(`[data-eq-cancel="${d.h}"]`))?.focus?.();return}
+  if(d.eqCancel){const id=Number(d.eqCancel),slot=equipmentMenu?.slot;closeEquipmentMenu();equipmentMenuFocus=null;render();$(`[data-eq-open][data-h="${id}"][data-eq-open="${slot}"]`)?.focus?.();return}
+  if(d.eqRemove||d.eqSelect){const hero=S.heroes.find(x=>x.id===Number(d.h)),slot=d.slot;if(!hero||S.dg||!['arma','armadura'].includes(slot))return;
+    if(d.eqRemove) hero.eq[slot]=null;
+    else {const chosen=gear(Number(d.eqSelect));if(!chosen||BASES[chosen.b].slot!==slot||!BASES[chosen.b].cls.includes(hero.cls))return;
+      const current=gear(hero.eq[slot]);
+      if(!current||equipmentVariantKey(current)!==equipmentVariantKey(chosen)){const replacement=S.gear.filter(g=>equipmentVariantKey(g)===equipmentVariantKey(chosen)&&BASES[g.b].cls.includes(hero.cls)&&(!owner(g.u)||owner(g.u)===hero)).sort((a,b)=>a.u-b.u)[0];if(!replacement)return;hero.eq[slot]=replacement.u;}}
+    closeEquipmentMenu();equipmentMenuFocus=null;save();render();$(`[data-eq-open][data-h="${hero.id}"][data-eq-open="${slot}"]`)?.focus?.();return}
   if(d.runes){S.tab='oficios';S.sk='runa';render();return}
   if(d.enchant){if(enchantWeapon(Number(d.weapon),d.enchant))render();return}
-  if(d.tab){S.tab=d.tab;render();return}
+  if(d.tab){if(equipmentMenu){closeEquipmentMenu();equipmentMenuFocus=null}S.tab=d.tab;render();return}
   if(d.sk){S.sk=d.sk;render();return}
   if(d.act){harvest=null;if(d.act==='stop'){S.act=null;S.prog=0}else{S.act=d.act;S.prog=0}save();render();return}
   if(d.specPreview){
@@ -1604,6 +1665,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
       return;
     }
     S.pend = null;
+    if(equipmentMenu?.heroId===hero.id){closeEquipmentMenu();equipmentMenuFocus=null}
     hero.cls = d.cls;
     if (SPECIALIZATIONS.get(hero.specializationId)?.baseClassId !== hero.cls) delete hero.specializationId;
     for (const slot of ['arma','armadura']) {
@@ -1617,9 +1679,12 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
   }
   if(d.fl){S.sel={d:d.dun,f:+d.fl};save();render();return}
   if(d.dg==='send'){send(S.sel.d,S.sel.f);render()}else if(d.dg==='abort'&&S.dg){finish(false,true);render()}});
+document.addEventListener('focusin',e=>{const b=e.target.closest?.('[data-eq-select], [data-eq-remove], [data-eq-cancel]');if(!b)return;const d=b.dataset;equipmentMenuFocus=d.eqSelect?{kind:'select',value:d.eqSelect}:d.eqRemove?{kind:'remove'}:{kind:'cancel',value:d.eqCancel}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&equipmentMenu){e.preventDefault();const {heroId,slot}=closeEquipmentMenu();equipmentMenuFocus=null;render();$(`[data-eq-open][data-h="${heroId}"][data-eq-open="${slot}"]`)?.focus?.()}});
+window.addEventListener('popstate',()=>{if(!equipmentMenu)return;const {heroId,slot}=equipmentMenu;equipmentMenu=null;equipmentHistoryOpen=false;equipmentMenuFocus=null;render();$(`[data-eq-open][data-h="${heroId}"][data-eq-open="${slot}"]`)?.focus?.()});
 document.addEventListener('change',e=>{if(e.target.id==='enchant-weapon'){
   selectedWeapon=Number(e.target.value);render();$('#enchant-weapon')?.focus();return
-}const s=e.target.closest('select[data-slot]');if(!s||S.dg)return;const h=S.heroes.find(x=>x.id==s.dataset.h);h.eq[s.dataset.slot]=s.value?+s.value:null;save();render()});
+}});
 let resetTimer;
 $('#reset').addEventListener('click', e => {
   const button = e.target;
