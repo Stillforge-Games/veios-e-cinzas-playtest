@@ -32,6 +32,11 @@ h1{font-size:clamp(32px,5vw,46px)}h2{font-size:22px}h3{font-size:17px;font-weigh
 .activity-scene { position:relative; flex:0 0 auto; width:112px; height:44px; overflow:hidden; border-radius:4px; background:#182426; image-rendering:pixelated; isolation:isolate; }
 .scene-strip { display:block; width:100%; height:100%; max-width:none; }
 .scene-strip.miner,.scene-strip.fire { width:400%; }
+.return-frame { display:block; flex:0 0 112px; width:112px; height:44px; overflow:hidden; }
+.return-vignette { display:block; width:448px; height:44px; max-width:none; image-rendering:pixelated; animation:return-cycle 1.6s steps(1,end) var(--return-delay,0ms) forwards; }
+.expedition-return { display:grid; gap:10px; margin-bottom:12px; }
+.expedition-return>div:first-child { display:flex; align-items:center; gap:12px; }
+@keyframes return-cycle { 0%,24.9% { transform:translateX(0); } 25%,49.9% { transform:translateX(-112px); } 50%,74.9% { transform:translateX(-224px); } 75%,100% { transform:translateX(-336px); } }
 .scene-strip.profession { width:400%; animation:profession-cycle 1.2s steps(4,end) infinite; }
 .scene-strip.profession.arcane { animation-duration:1.6s; }
 .scene-strip.profession.rune { width:100%; animation:none; }
@@ -65,6 +70,7 @@ h1{font-size:clamp(32px,5vw,46px)}h2{font-size:22px}h3{font-size:17px;font-weigh
 @media (prefers-reduced-motion:reduce) {
   .scene-strip.fire,.scene-strip.profession,.battle .figures img { animation:none; }
   .scene-strip.miner { transform:translateX(-50%); }
+  .return-vignette { animation:none; transform:none; }
 }
 .weapon-choice { display:grid; gap:4px; font-weight:700; }
 .weapon-choice select { width:100%; }
@@ -121,8 +127,10 @@ h1{font-size:clamp(32px,5vw,46px)}h2{font-size:22px}h3{font-size:17px;font-weigh
 .cb:disabled{opacity:.5;cursor:not-allowed}
 .cb.on:disabled{opacity:1}
 .cb.pend{border-color:var(--c);color:var(--c)}
-.sts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
-.sc{background:var(--panel);border-radius:6px;padding:4px 6px;font-size:12px;color:var(--mute);line-height:1.3}
+.sts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,124px),1fr));gap:4px}
+.sc{background:var(--panel);border-radius:6px;padding:4px 6px;font-size:12px;color:var(--mute);line-height:1.3;display:grid;grid-template-columns:24px minmax(0,1fr);column-gap:6px;align-items:center}
+.sc .stat-icon{grid-row:span 3;width:24px;height:24px;image-rendering:pixelated}
+.sc .stat-label{min-width:0;overflow-wrap:anywhere}
 .sc b{display:block;color:var(--ink);font:800 16px "Nunito Sans",sans-serif}
 .sc em{font-style:normal;font-weight:800}
 .eq{display:grid;grid-template-columns:1fr 1fr;gap:6px}
@@ -174,7 +182,7 @@ th{color:var(--mute);font-weight:600;font-size:13px}
 #toast{position:fixed;left:50%;bottom:max(16px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;font-weight:800;opacity:0;transition:opacity .3s;pointer-events:none;max-width:calc(100vw - 32px);z-index:9}
 #toast.on{opacity:1}
 footer{color:var(--mute);font-size:13px;margin-top:20px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center}
-@media(max-width:600px){.bt{gap:8px}.u{padding:6px 8px}.door{min-height:160px;padding:18px 4px 10px}.doors{gap:6px}.sts{grid-template-columns:repeat(4,minmax(0,1fr))}.status{grid-template-columns:1fr}}
+@media(max-width:600px){.bt{gap:8px}.u{padding:6px 8px}.door{min-height:160px;padding:18px 4px 10px}.doors{gap:6px}.status{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){.fx{animation:none}}
 .dl{display:grid;gap:10px}
 .dc{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px}
@@ -619,6 +627,7 @@ function enchantWorkshop() {
 let runeCueUntil = 0;
 let runeCueSource = null;
 const activityStrip = {wc:'lenha',frg:'forja',arc:'arcoaria',ext:'extracao',enc:'arcano'};
+let returnTimeline = { key: null, startedAt: 0 };
 
 function statusArt(selector, key, draw) {
   const box = $(selector);
@@ -630,6 +639,14 @@ function statusArt(selector, key, draw) {
 
 function sceneStrip(name, kind) {
   return `<img class="scene-strip ${kind}" src="${artUrl('activity',name)}" alt="">`;
+}
+
+function returnVignette(result) {
+  const name = result.abort ? 'retorno-recuo' : result.ok ? 'retorno-vitoria' : 'retorno-derrota';
+  const key = `${S.runs}|${result.d}|${result.f}|${name}`;
+  if (returnTimeline.key !== key) returnTimeline = { key, startedAt: Date.now() };
+  const elapsed = Math.min(1600, Math.max(0, Date.now() - returnTimeline.startedAt));
+  return `<span class="return-frame"><img class="return-vignette" src="${artUrl('activity',name)}" alt="" style="--return-delay:-${elapsed}ms"></span>`;
 }
 
 function activityPortrait(kind, unit) {
@@ -893,11 +910,18 @@ function feedback(target, text, kind, live) {
 }
 
 function recordActionPose(run, unit, pose, live) {
-  if (!live || quiet) return;
+  if (!pose || !live || quiet) return;
   Object.defineProperties(unit, {
     pose: { value: pose, writable: true, configurable: true },
     poseAt: { value: Date.now(), writable: true, configurable: true }
   });
+}
+
+function foeAttackPose(run, foe) {
+  if (foe.k === 'saque') return 'saque-ataque';
+  if (foe.k === 'xama') return 'xama-conjura';
+  if (foe.k === 'boss' || foe.k === 'golem' || foe.k === 'espectro') return foePortrait(foe.k, run) + '-ataque';
+  return null;
 }
 
 function hitDamage(run, attack, defense, scale, multiplier) {
@@ -985,8 +1009,7 @@ function fightTick(run, team, live) {
     foe.g += foe.spd;
     if (foe.g < 100) continue;
     foe.g -= 100;
-    if (foe.k === 'golem') recordActionPose(run,foe,'golem-ataque',live);
-    if (foe.k === 'espectro') recordActionPose(run,foe,'espectro-ataque',live);
+    recordActionPose(run, foe, foeAttackPose(run, foe), live);
     const front = survivors.filter(x => CL[x.h.cls].row === 'f');
     const target = sample(foe.mag || !front.length ? survivors : front, randomStep(run));
     const evasion = specializationEffect(run, target.h) === 'fixture_effect_b' ? .15 : 0;
@@ -1643,6 +1666,7 @@ const UNARMED_INTERVAL=2.0;
 const TMUL=[1,2.4,5];
 const REC=[];for(const[b,B]of Object.entries(BASES))for(let t=1;t<=3;t++)REC.push({id:b+t,b,t,sk:B.sk,lvl:B.lv+[0,14,29][t-1],xp:Math.round([25,70,180][t-1]*(1+(B.lv-1)*.1)),in:Object.fromEntries(Object.entries(B.in).map(([k,q])=>[TM[k][t-1],q]))});
 const STATS=['hp','mp','atk','def','int','res','hit','spd'];
+const STAT_ART={hp:'vida',mp:'mana',atk:'ataque',def:'defesa',int:'inteligencia',res:'resistencia',hit:'precisao',spd:'velocidade'};
 const SN={hp:tr('Vida máx.', 'Max HP'),mp:tr('Mana máx.', 'Max mana'),atk:tr('Ataque', 'Attack'),def:tr('Defesa', 'Defense'),int:tr('Inteligência', 'Intelligence'),res:tr('Resistência', 'Resistance'),hit:tr('Precisão', 'Accuracy'),spd:tr('Velocidade', 'Speed')};
 const SNS={hp:tr('Vida', 'HP'),mp:'Mana',atk:tr('Ataque', 'Attack'),def:tr('Defesa', 'Defense'),int:'Intel.',res:'Resist.',hit:tr('Precisão', 'Accuracy'),spd:tr('Veloc.', 'Speed')};
 const CL={
@@ -1837,12 +1861,14 @@ const illustratedItems = new Set([
   'cajado1','cajado2','cetro','colete1','manto1','manto2',
   'aco','adaga','aljava','amuleto','anel','botas1','botas2','chave-mina',
   'cota','couro','elmo','escudo1','escudo2','grimorio','martelo','picareta2',
-  'placas1','placas2','placas3','cetro1','cetro3',
+  'placas1','placas3','colete2','colete3','cajado3','cetro1','cetro3','manto3',
   'pocao','runa-astral','runa-brasa','runa-resina'
 ]);
+const itemArtwork = {placas2:'cota'};
 function itemIcon(key) {
-  return illustratedItems.has(key)
-    ? `<img class="pixel-art item-icon" src="${artUrl('items',key)}" width="24" height="24" alt="">`
+  const artwork=itemArtwork[key]||key;
+  return illustratedItems.has(artwork)
+    ? `<img class="pixel-art item-icon" src="${artUrl('items',artwork)}" width="24" height="24" alt="">`
     : '';
 }
 function gearIcon(item) { return itemIcon(item.b+item.t) || '<span class="gear-silhouette" aria-hidden="true">◇</span>'; }
@@ -1934,7 +1960,7 @@ function vHerois(){const lockedRun=!!S.dg;
     <div class="cls">${CLS.map(c=>`<button class="cb ${h.cls===c?'on':''} ${S.pend===h.id+':'+c?'pend':''}" style="--c:${CL[c].c}" data-h="${h.id}" data-cls="${c}" ${lockedRun||(h.cls!=='recruta'&&!S.respec)?'disabled':''}>${S.pend===h.id+':'+c?tr('Confirmar?', 'Confirm?'):CL[c].n}</button>`).join('')}</div>
     ${specializationPicker(h, lockedRun)}
     <p class="hint">${h.cls==='recruta'?(CL[S.pend?.startsWith(h.id + ':') ? S.pend.split(':')[1] : 'recruta'].d + ' ' + tr('Confirme para fixar a classe.', 'Confirm to lock in the class.')):C.d}</p>
-    <details><summary>${tr("Atributos","Attributes")}</summary><div class="sts">${STATS.map(s=>{const m=mulOf(h,s);return`<div class="sc">${SNS[s]}<b>${st[s]}</b><em class="${m>1?'up':m<1?'dn':''}">×${m.toFixed(2)}</em></div>`}).join('')}</div>
+    <details><summary>${tr("Atributos","Attributes")}</summary><div class="sts">${STATS.map(s=>{const m=mulOf(h,s),icon=`<img class="stat-icon pixel-art" src="${artUrl('ui',STAT_ART[s])}" width="24" height="24" alt="">`;return`<div class="sc">${icon}<span class="stat-label">${SN[s]}</span><b>${st[s]}</b><em class="${m>1?'up':m<1?'dn':''}">×${m.toFixed(2)}</em></div>`}).join('')}</div>
     </details><div class="eq">${opts('arma')}${opts('armadura')}</div><small class="weapon-timing">${weaponTimingLabel(h,st)}</small></div>`}).join('');
   const locks=UNL.slice(S.heroes.length-2).map(f=>`<div class="lockd">${tr("Novo herói","New hero")}<br>${tr("após","after")} ${f} ${tr("andares concluídos","floors cleared")}</div>`).join('');
   return`${typeof vPresetsPanel==='function'?vPresetsPanel(lockedRun):''}<section class="panel" style="margin-bottom:16px"><div class="ph"><h2>${tr("Exército", "Roster")}</h2><small>${lockedRun?tr('Em expedição: classes e equipamento travados', 'Expedition underway. Classes and gear are locked.'):tr('Cada herói chega sem classe e você escolhe uma vez.', 'Choose a class for each new recruit.')}</small></div>${equipmentStock()}<div class="hs">${cards}${locks}</div></section>
@@ -2094,7 +2120,7 @@ function vMasmorra(){
     const sizeLabel=Math.min(...sizes)===Math.max(...sizes)?String(sizes[0]):Math.min(...sizes)+'–'+Math.max(...sizes);
     return `<button class="test-floor" data-dun="mina" data-fl="${f}" aria-pressed="${f === S.sel.f}"><b>${tr('Andar','Floor')} ${f}</b><small>${reward}</small>${danger?`<span class="mine-danger"><img src="${artUrl('specializations','perigo-mina')}" width="24" height="24" alt="">${sizeLabel + tr(' inimigos obrigatórios por trecho',' required enemies per segment')}</span>`:''}</button>`;
   }).join('')}</div>` : '';
-  const result = lr?`<div class="note ${lr.ok?'':'bad'}">${lr.ok?`${dun(lr.d).n} · ${tr("Andar","Floor")} ${lr.f} ${tr("concluído","cleared")}.`:`${dun(lr.d).n} · ${tr("Andar","Floor")} ${lr.f}. ${lr.abort?tr("Recuo","Retreat"):tr("Derrota","Defeat")} ${lr.wave?tr("na onda ","on wave ")+lr.wave:""} · ${tr("metade do saque","half the loot")}.`} ${Object.entries(lr.bag).map(([k,q])=>`<span class="item-label">${itemIcon(k)}${q} ${nm(k)}</span>`).join(', ')||tr('Nada', 'None')}${lr.xp?`, +${lr.xp} XP`:''}.</div>${battleLog(lr.log,lr)}`:'';
+  const result = lr?`<section class="expedition-return"><div><h2>${lr.ok?tr('Vitória','Victory'):lr.abort?tr('Recuo','Retreat'):tr('Derrota','Defeat')}</h2>${returnVignette(lr)}</div><div class="note ${lr.ok?'':'bad'}">${lr.ok?`${dun(lr.d).n} · ${tr("Andar","Floor")} ${lr.f} ${tr("concluído","cleared")}.`:`${dun(lr.d).n} · ${tr("Andar","Floor")} ${lr.f}. ${lr.abort?tr("Recuo","Retreat"):tr("Derrota","Defeat")} ${lr.wave?tr("na onda ","on wave ")+lr.wave:""} · ${tr("metade do saque","half the loot")}.`} ${Object.entries(lr.bag).map(([k,q])=>`<span class="item-label">${itemIcon(k)}${q} ${nm(k)}</span>`).join(', ')||tr('Nada', 'None')}${lr.xp?`, +${lr.xp} XP`:''}.</div></section>${battleLog(lr.log,lr)}`:'';
   const destinations = `<section class="panel"><div class="ph"><h2>${tr("Masmorras", "Dungeons")}</h2><small>${S.best} ${S.best === 1 ? tr("andar concluído","floor cleared") : tr("andares concluídos","floors cleared")}</small></div>
   <div class="dl">${DUN.map(dc).join('')}</div><p class="hint" style="margin-top:10px">${tr("Andares marcados embaixo têm chefe. Cada andar concluído libera o próximo.", "Underlined floors have bosses. Clear a floor to unlock the next one.")}</p></section>`;
   const departure = `<section class="panel"><div class="ph"><h2>${tr("Enviar o grupo", "Send the party")}</h2><small>${sd.n} · ${tr("andar","floor")} ${S.sel.f}</small></div>
