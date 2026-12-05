@@ -513,7 +513,7 @@ details summary{cursor:pointer;color:var(--mute);font-size:14px}
   </div>
   <div class="navigation"><nav class="tabs" id="tabs"></nav><select id="language" aria-label="Idioma / Language"><option value="pt-BR">Português</option><option value="en">English</option></select></div>
   <main id="view"></main>
-  <footer><span id="save-note"></span><span class="acts"><label class="then"><input type="checkbox" id="fast"><span id="speed-label"></span></label><button class="btn ghost" id="reset">Novo jogo</button></span></footer>
+  <footer><span id="save-note"></span><span class="acts"><label class="then"><input type="checkbox" id="fast"><span id="speed-label"></span></label><button class="btn ghost" id="reset">Novo jogo</button><button class="btn ghost" id="telemetry-export" data-telemetry-export hidden>Exportar telemetria / Export telemetry</button></span></footer>
 </div>
 <div id="toast"></div>
 
@@ -721,6 +721,7 @@ const ROUTE_COUNT = 20;
 const TICK_MS = 100;
 const previewCache = new Map();
 const floorKey = (dungeon, floor) => dungeon.id + '/' + floor;
+const LEGACY_SPECIALIZATION_PROFILE = 'legacy-specialization-v0';
 
 function familiarity(attempts) {
   return Math.min(10, Math.round(25 * Math.log2(1 + attempts)) / 10);
@@ -743,7 +744,7 @@ function sample(list, random) {
 }
 
 function makeExpedition(dungeon, floor, heroes, seed) {
-  const run = { d: dungeon.id, f: floor, seed, pacing: 'checkpoint-v2', waveCount: WAVES, segmentCleared: false, reinforcing: false, combatProfile: 'fixed-attack-v1', t: 0, w: 0, carry: 0, u: {},
+  const run = { d: dungeon.id, f: floor, seed, pacing: 'checkpoint-v2', waveCount: WAVES, segmentCleared: false, reinforcing: false, combatProfile: 'fixed-attack-v1', specializationProfile: 'g1-v1', t: 0, w: 0, carry: 0, u: {},
     partyIds: heroes.map(hero => hero.id),
     specializations: Object.fromEntries(heroes.map(hero => [hero.id, hero.specializationId || null])),
     fight: null, bag: {}, xp: 0, log: [['depart', dungeon.id, floor]] };
@@ -751,16 +752,35 @@ function makeExpedition(dungeon, floor, heroes, seed) {
     const stats = hs(hero);
     run.u[hero.id] = { hp: stats.hp, mp: stats.mp, g: randomStep(run) * 50 };
   }
-  run.incomingScale = floor <= 3 ? .12 + floor * .012 : .62 + (floor - 4) * .12;
+  run.incomingScale = specializationProfile(run) === 'g1-v1' && dungeon.id === 'mina' && floor === 5
+    ? .58 : floor <= 3 ? .12 + floor * .012 : .62 + (floor - 4) * .12;
   return run;
+}
+
+function expeditionStats(run, hero) {
+  const stats = hs(hero);
+  if (specializationProfile(run) === LEGACY_SPECIALIZATION_PROFILE) {
+    const armor = gear(hero.eq.armadura);
+    if (armor?.b === 'colete' && armor.t === 1) {
+      stats.def += 2;
+      stats.spd += 1;
+    }
+  }
+  return stats;
+}
+
+function specializationProfile(run) {
+  return run.specializationProfile || LEGACY_SPECIALIZATION_PROFILE;
 }
 
 function makeFoe(run, kind, level, bossName) {
   const enemy = EN[kind];
   const hp = Math.round((30 + level * 16) * enemy.m.hp);
+  const mineAmbush = specializationProfile(run) === 'g1-v1' && run.d === 'mina' && run.f >= 4 && kind === 'xama';
+  const mineFifthFloorAmbush = mineAmbush && run.f === 5;
   return {
     k: kind, n: bossName || enemy.n, hp, max: hp,
-    atk: (7 + level * 3) * enemy.m.atk, def: (2 + level * 1.8) * enemy.m.def,
+    atk: (7 + level * 3) * enemy.m.atk * (mineFifthFloorAmbush ? 5 : mineAmbush ? 1.8 : 1), def: (2 + level * 1.8) * enemy.m.def,
     res: (2 + level * 1.8) * enemy.m.res, eva: enemy.eva, spd: 9 * enemy.spd,
     mag: !!enemy.mag, g: randomStep(run) * 40
   };
@@ -793,13 +813,16 @@ const waveAt=(i,run)=>i*FLOOR_MS/runWaveCount(run);
 
 function startWave(run, dungeon, live) {
   const level = lvlD(dungeon, run.f);
-  const regular = () => makeFoe(run, sample(dungeon.foes, randomStep(run)), level);
+  const naturalFoes = specializationProfile(run) === 'g1-v1' && dungeon.id === 'mina' && run.f >= 4
+    ? [...dungeon.foes, 'xama'] : dungeon.foes;
+  const regular = () => makeFoe(run, sample(naturalFoes, randomStep(run)), level);
   const waveCount = runWaveCount(run);
   const isBoss = run.w === waveCount - 1 && run.f % 5 === 0;
   const regularSize = run.pacing === 'checkpoint-v2' ? checkpointRegularSize(run.f, run.w) : regularWaveSize(run.f);
   const foes = isBoss
     ? [makeFoe(run, 'boss', level, dungeon.boss[run.f / 5 - 1]), regular()]
     : Array.from({ length: regularSize }, regular);
+  if (specializationProfile(run) === 'g1-v1' && dungeon.id === 'mina' && run.f === 5 && isBoss) foes[0].mag = true;
   if (run.pacing === 'checkpoint-v2') for (const foe of foes) {
     foe.atk *= run.incomingScale;
     foe.spd *= .35;
@@ -871,7 +894,7 @@ function recoverParty(run, heroes, seconds, starting) {
   for (const h of heroes) {
     const unit = run.u[h.id], [hp, mp] = starting?.[h.id] || [unit.hp, unit.mp];
     if (hp <= 0) continue;
-    const stats = hs(h);
+    const stats = expeditionStats(run, h);
     unit.hp = Math.min(stats.hp, hp + stats.hp * .003 * seconds);
     unit.mp = Math.min(stats.mp, mp + stats.mp * .01 * seconds);
   }
@@ -881,10 +904,10 @@ function recoverParty(run, heroes, seconds, starting) {
 // The opening exchange runs at combat speed so dispatch gives immediate feedback.
 function encounterClock(run, heroes) {
   const rehearsal = {
-    seed: run.seed, tactic: run.tactic, combatProfile: run.combatProfile, specializations: run.specializations,
+    seed: run.seed, d: run.d, f: run.f, tactic: run.tactic, combatProfile: run.combatProfile, specializationProfile: specializationProfile(run), specializations: run.specializations,
     fight: { foes: run.fight.foes.map(foe => ({ ...foe })) }
   };
-  const team = heroes.map(h => ({ h, u: { ...run.u[h.id] }, st: hs(h) }));
+  const team = heroes.map(h => ({ h, u: { ...run.u[h.id] }, st: expeditionStats(run, h) }));
   let total = 0;
   do {
     fightTick(rehearsal, team, false);
@@ -941,10 +964,10 @@ function recordShot(run, hero, target, damage, live) {
   if (damage !== null && specializationEffect(run, hero) === 'fixture_effect_a') recordSpecializationCue(run, hero, 'offensive', live);
 }
 
-function recordSpecializationCue(run, hero, kind, live) {
+function recordSpecializationCue(run, hero, kind, live, details = {}) {
   if (!live || quiet) return;
   run.specializationCues ??= [];
-  run.specializationCues.unshift({hero:hero.id,kind});
+  run.specializationCues.unshift({hero:hero.id,kind,...details});
   run.specializationCues = run.specializationCues.slice(0, 2);
 }
 
@@ -987,7 +1010,10 @@ function fightTick(run, team, live) {
       }
       continue;
     }
-    const target = h.cls === 'arqueiro' ? targets.sort((a,b) => b.eva - a.eva)[0] : sample(targets, randomStep(run));
+    const minaShamanThreat = specializationProfile(run) === 'g1-v1' && run.d === 'mina' && run.f >= 4;
+    const target = h.cls === 'arqueiro' && minaShamanThreat
+      ? targets.sort((a,b) => Number(b.k === 'xama') - Number(a.k === 'xama') || b.eva - a.eva)[0]
+      : h.cls === 'arqueiro' ? targets.sort((a,b) => b.eva - a.eva)[0] : sample(targets, randomStep(run));
     const effect = specializationEffect(run, h);
     const hitChance = .9 + (st.hit - target.eva) / 100;
     if (randomStep(run) > Math.max(.15, Math.min(.98, hitChance))) {
@@ -996,7 +1022,9 @@ function fightTick(run, team, live) {
       recordShot(run, h, target, null, live);
       continue;
     }
-    const damage = hitDamage(run, st.atk, target.def, 1, offense * (effect === 'fixture_effect_a' ? 1.5 : 1));
+    const openingBurst = effect === 'archer_opening_burst' && target.hp >= target.max;
+    if (openingBurst) recordSpecializationCue(run, h, 'opening', live);
+    const damage = hitDamage(run, st.atk, target.def, 1, offense * (effect === 'fixture_effect_a' ? 1.5 : openingBurst ? 2 : 1));
     target.hp -= damage;
     if (live) reportAttack(run,h,target,damage);
     if (h.cls === 'guerreiro') recordActionPose(run,u,'guerreiro-ataque',live);
@@ -1011,8 +1039,14 @@ function fightTick(run, team, live) {
     foe.g -= 100;
     recordActionPose(run, foe, foeAttackPose(run, foe), live);
     const front = survivors.filter(x => CL[x.h.cls].row === 'f');
-    const target = sample(foe.mag || !front.length ? survivors : front, randomStep(run));
-    const evasion = specializationEffect(run, target.h) === 'fixture_effect_b' ? .15 : 0;
+    const rear = survivors.filter(x => CL[x.h.cls].row === 'b');
+    const fifthFloorBossCast = specializationProfile(run) === 'g1-v1' && run.d === 'mina' && run.f === 5 && foe.k === 'boss';
+    const minaShamanAmbush = foe.k === 'xama' && specializationProfile(run) === 'g1-v1' && run.d === 'mina' && run.f >= 4;
+    const target = (minaShamanAmbush || fifthFloorBossCast) && rear.length
+      ? sample(rear, randomStep(run)) : sample(foe.mag || !front.length ? survivors : front, randomStep(run));
+    const effect = specializationEffect(run, target.h);
+    const magicalCounter = effect === 'archer_magic_counter' && !!foe.mag;
+    const evasion = effect === 'fixture_effect_b' ? .15 : 0;
     const baseAccuracy = .92 - (target.st.spd - 10) / 100;
     const roll = randomStep(run);
     if (roll > Math.max(.5, Math.min(.97, baseAccuracy - evasion))) {
@@ -1025,7 +1059,15 @@ function fightTick(run, team, live) {
     }
     let damage = hitDamage(run, foe.atk, foe.mag ? target.st.res : target.st.def, 1, incoming);
     if (run.pacing === 'checkpoint-v2') damage = Math.max(1, Math.round(damage));
+    let counterDamage = 0;
+    if (magicalCounter) {
+      damage = Math.max(1, Math.round(damage * .5));
+      counterDamage = Math.max(1, Math.round(target.st.atk * .25));
+      foe.hp -= counterDamage;
+      feedback(foe, '-' + counterDamage, '', live);
+    }
     target.u.hp = Math.max(0, target.u.hp - damage);
+    if (magicalCounter) recordSpecializationCue(run, target.h, 'magic-counter', live, {foe:foe.k, counterDamage});
     if (live) reportIncoming(run,target.h,foe.k,damage);
     target.u.lastHitBy = foe.k;
     target.u.lastHitDamage = damage;
@@ -1098,7 +1140,7 @@ function advanceFloor(run, heroes, elapsed, live) {
       }
       team = null;
     }
-    team ??= heroes.map(h => ({h, u: run.u[h.id], st: hs(h)}));
+    team ??= heroes.map(h => ({h, u: run.u[h.id], st: expeditionStats(run, h)}));
     let tickCost = TICK_MS;
     if (isLegacyContinuous(run)) {
       run.fight.clock ??= encounterClock(run, heroes);
@@ -1199,13 +1241,13 @@ function chooseRoute(preview) {
 </script>
 <script>/* Temporary playtest choices. Final names and tuning remain with design. */
 const specializationRecords = minePlaytest ? [
-  {schemaVersion:1,id:'arqueiro-ofensivo',baseClassId:'arqueiro',name:{'pt-BR':'Ofensiva',en:'Offensive'},tradeoff:{'pt-BR':'+50% de dano por ataque do arqueiro.','en':'+50% damage per archer attack.'},effectKey:'fixture_effect_a',unlockKey:'fixture_unlock',artKey:'ofensiva'},
-  {schemaVersion:1,id:'arqueiro-defensivo',baseClassId:'arqueiro',name:{'pt-BR':'Defensiva',en:'Defensive'},tradeoff:{'pt-BR':'Reduz em 15 p.p. a chance de um inimigo acertar o arqueiro; a fórmula mantém os limites.','en':'Reduces an enemy’s chance to hit the archer by 15 pp; formula limits still apply.'},effectKey:'fixture_effect_b',unlockKey:'fixture_unlock',artKey:'defensiva'}
+  {schemaVersion:1,id:'arqueiro-ofensivo',baseClassId:'arqueiro',name:{'pt-BR':'Ofensiva',en:'Offensive'},tradeoff:{'pt-BR':'A primeira flecha contra cada inimigo íntegro causa o dobro de dano.','en':'The first arrow against each unhurt enemy deals double damage.'},effectKey:'archer_opening_burst',unlockKey:'fixture_unlock',artKey:'ofensiva'},
+  {schemaVersion:1,id:'arqueiro-defensivo',baseClassId:'arqueiro',name:{'pt-BR':'Defensiva',en:'Defensive'},tradeoff:{'pt-BR':'Ao ser atingido por magia, o arqueiro recebe metade do dano final (mín. 1) e contra-ataca com 25% do ATQ.','en':'When hit by magic, the archer takes half the final damage (minimum 1) and counterattacks for 25% of ATK.'},effectKey:'archer_magic_counter',unlockKey:'fixture_unlock',artKey:'defensiva'}
 ] : [];
 </script>
 <script>// The engine registers supported rule keys here as implementations become available.
 const specializationRuleKeys = {
-  effectKeys: ['fixture_effect_a', 'fixture_effect_b'],
+  effectKeys: ['fixture_effect_a', 'fixture_effect_b', 'archer_opening_burst', 'archer_magic_counter'],
   unlockKeys: ['fixture_unlock']
 };
 (function (root) {
@@ -1497,12 +1539,25 @@ function presetState() {
       heroIds: S.heroes.slice(0, MAX_PARTY_SIZE).map(h => h.id),
       automatic: true,
       raid: false,
+      specializationIds: Object.fromEntries(S.heroes.filter(h => h.specializationId).map(h => [h.id, h.specializationId])),
     }];
   }
   const validIds = new Set(S.heroes.map(h => h.id));
   for (const p of S.presets) {
     if (p.automatic) p.heroIds = S.heroes.slice(0, MAX_PARTY_SIZE).map(h => h.id);
     p.heroIds = (Array.isArray(p.heroIds) ? p.heroIds : []).filter(id => validIds.has(id)).slice(0, MAX_PARTY_SIZE);
+    // Preserve existing hero choices when upgrading an old formation. New or
+    // imported metadata is accepted only when it matches the hero and unlock.
+    if (!p.specializationIds || typeof p.specializationIds !== 'object' || Array.isArray(p.specializationIds)) {
+      p.specializationIds = Object.fromEntries(S.heroes.filter(h => h.specializationId).map(h => [h.id, h.specializationId]));
+    }
+    for (const [heroId, specializationId] of Object.entries(p.specializationIds)) {
+      const hero = S.heroes.find(h => h.id === Number(heroId));
+      const record = typeof SPECIALIZATIONS !== 'undefined' ? SPECIALIZATIONS.get(specializationId) : null;
+      if (!hero || !record || record.baseClassId !== hero.cls || (typeof specializationUnlocked === 'function' && !specializationUnlocked(record.unlockKey))) {
+        delete p.specializationIds[heroId];
+      }
+    }
   }
   if (!S.presets.some(p => p.id === S.activePreset)) {
     S.activePreset = S.presets[0].id;
@@ -1523,6 +1578,7 @@ function activePresetHeroes() {
 }
 
 function createPreset() {
+  if (S.dg) return false;
   const presets = presetState();
   const nextId = presets.reduce((m, p) => Math.max(m, p.id), 0) + 1;
   presets.push({
@@ -1531,24 +1587,76 @@ function createPreset() {
     heroIds: [],
     automatic: false,
     raid: false,
+    specializationIds: {},
   });
   S.activePreset = nextId;
+  if (typeof pendingSpecialization !== 'undefined') pendingSpecialization = null;
   save();
   return nextId;
 }
 
+function preparePresetSelection(preset) {
+  // Validate the complete set before changing any hero, so malformed imported
+  // metadata cannot leave a partially applied formation.
+  return S.heroes.map(hero => {
+    if (!preset.heroIds.includes(hero.id) && !preset.automatic) return {hero, specializationId: hero.specializationId || null};
+    const specializationId = preset.specializationIds[hero.id];
+    const record = specializationId && typeof SPECIALIZATIONS !== 'undefined' ? SPECIALIZATIONS.get(specializationId) : null;
+    return {hero, specializationId: record?.baseClassId === hero.cls && specializationUnlocked(record.unlockKey) ? specializationId : null};
+  });
+}
+
+function commitPresetSelection(preset, next) {
+  for (const {hero, specializationId} of next) {
+    if (specializationId) hero.specializationId = specializationId;
+    else delete hero.specializationId;
+  }
+  const changed = S.activePreset !== preset.id;
+  S.activePreset = preset.id;
+  if (changed && typeof pendingSpecialization !== 'undefined') pendingSpecialization = null;
+}
+
+function selectPreset(id) {
+  if (S.dg) return false;
+  const preset = presetState().find(p => p.id === Number(id));
+  if (!preset) return false;
+  const next = preparePresetSelection(preset);
+  commitPresetSelection(preset, next);
+  save();
+  return true;
+}
+
+function rememberPresetSpecialization(hero) {
+  if (S.dg || !hero) return false;
+  const preset = activePreset();
+  if (!preset) return false;
+  if (preset.automatic || preset.heroIds.includes(hero.id)) {
+    if (hero.specializationId) preset.specializationIds[hero.id] = hero.specializationId;
+    else delete preset.specializationIds[hero.id];
+  }
+  return true;
+}
+
 function deletePreset(id) {
+  if (S.dg) return false;
   const presets = presetState();
   if (presets.length <= 1) return false;
   const idx = presets.findIndex(p => p.id === Number(id));
   if (idx < 0) return false;
+  const deletingActive = S.activePreset === Number(id);
+  const replacement = deletingActive ? presets[idx === 0 ? 1 : 0] : null;
+  const next = replacement ? preparePresetSelection(replacement) : null;
   presets.splice(idx, 1);
-  if (S.activePreset === Number(id)) S.activePreset = presets[0].id;
+  if (replacement) {
+    commitPresetSelection(replacement, next);
+    if (typeof pendingSpecialization !== 'undefined') pendingSpecialization = null;
+  }
   save();
   return true;
 }
 
 function togglePresetHero(presetId, heroId) {
+  if (S.dg) return false;
   const presets = presetState();
   const p = presets.find(x => x.id === Number(presetId));
   const hid = Number(heroId);
@@ -1557,15 +1665,18 @@ function togglePresetHero(presetId, heroId) {
   const idx = p.heroIds.indexOf(hid);
   if (idx >= 0) {
     p.heroIds.splice(idx, 1);
+    delete p.specializationIds[hid];
   } else {
     if (p.heroIds.length >= MAX_PARTY_SIZE) return false;
     p.heroIds.push(hid);
+    if (S.heroes.find(h => h.id === hid)?.specializationId) p.specializationIds[hid] = S.heroes.find(h => h.id === hid).specializationId;
   }
   save();
   return true;
 }
 
 function renamePreset(presetId, name) {
+  if (S.dg) return false;
   const presets = presetState();
   const p = presets.find(x => x.id === Number(presetId));
   const clean = String(name || '').trim().slice(0, 32);
@@ -1576,6 +1687,7 @@ function renamePreset(presetId, name) {
 }
 
 function togglePresetRaid(presetId) {
+  if (S.dg) return false;
   const presets = presetState();
   const p = presets.find(x => x.id === Number(presetId));
   if (!p) return false;
@@ -1645,6 +1757,140 @@ function vPresetsPanel(lockedRun) {
   </section>`;
 }
 </script>
+<script>(() => {
+  if (!minePlaytest || typeof document === 'undefined' || typeof localStorage === 'undefined') return;
+  const storageKey = `${saveKey}:telemetry-v1`;
+  const now = () => Date.now();
+  const empty = () => ({
+    startedAt: now(), firstSendMs: null, firstRecipeMs: null, firstSpecializationMs: null,
+    decisions: 0, decisionTypes: {}, maxDecisionGapMs: 0, gapMs: 0,
+    openMs: 0, interactionMs: 0, offlineElapsedMs: 0, offlineAppliedMs: 0, suspendedMs: 0,
+  });
+  const read = () => {
+    try {
+      const value = JSON.parse(localStorage.getItem(storageKey));
+      if (value?.version === 1 && value.current?.startedAt) return value;
+    } catch {}
+    return { version: 1, current: empty() };
+  };
+  let data = read();
+  let session = data.current;
+  let lastTick = now();
+  let lastInteraction = -Infinity;
+  let wasVisible = !document.hidden;
+  const persist = () => {
+    try { localStorage.setItem(storageKey, JSON.stringify(data)); } catch {}
+  };
+  const flush = () => {
+    const at = now();
+    const from = lastTick;
+    const elapsed = Math.max(0, at - from);
+    lastTick = at;
+    if (wasVisible) {
+      session.openMs += elapsed;
+      const ordinary = Math.min(elapsed, 5000);
+      if (elapsed > ordinary) session.suspendedMs += elapsed - ordinary;
+      session.gapMs += ordinary;
+      if ((typeof document.hasFocus !== 'function' || document.hasFocus()) && lastInteraction > -Infinity)
+        session.interactionMs += Math.max(0, Math.min(at, lastInteraction + 60_000) - Math.max(from, lastInteraction));
+    }
+    wasVisible = !document.hidden;
+    persist();
+  };
+  const decision = type => {
+    flush();
+    session.maxDecisionGapMs = Math.max(session.maxDecisionGapMs, session.gapMs);
+    session.gapMs = 0;
+    session.decisions += 1;
+    session.decisionTypes[type] = (session.decisionTypes[type] || 0) + 1;
+    lastInteraction = now();
+    persist();
+  };
+  const milestone = name => {
+    const fields = { first_send: 'firstSendMs', first_recipe: 'firstRecipeMs', first_specialization: 'firstSpecializationMs' };
+    const field = fields[name];
+    if (!field || session[field] !== null) return false;
+    session[field] = Math.max(0, now() - session.startedAt);
+    persist();
+    return true;
+  };
+  const offlineApplied = (elapsedMilliseconds, appliedMilliseconds) => {
+    const elapsed = Number(elapsedMilliseconds), applied = Number(appliedMilliseconds);
+    if (!Number.isFinite(elapsed) || !Number.isFinite(applied) || elapsed <= 0 || applied <= 0) return;
+    session.offlineElapsedMs += elapsed;
+    session.offlineAppliedMs += Math.min(applied, 8 * 60 * 60 * 1000);
+    persist();
+  };
+  const reset = () => {
+    data = { version: 1, current: empty() };
+    session = data.current;
+    lastTick = now();
+    lastInteraction = -Infinity;
+    wasVisible = !document.hidden;
+    persist();
+  };
+  document.addEventListener('visibilitychange', flush);
+  const recordInteraction = event => {
+    if (!event.isTrusted) return;
+    flush();
+    lastInteraction = now();
+    persist();
+  };
+  document.addEventListener('keydown', recordInteraction, true);
+  document.addEventListener('pointerdown', recordInteraction, true);
+  window.addEventListener('pagehide', () => { flush(); wasVisible = false; persist(); });
+  window.addEventListener('pageshow', () => { lastTick = now(); wasVisible = !document.hidden; });
+  window.setInterval(flush, 1000);
+  const button = document.querySelector('#telemetry-export');
+  if (button) {
+    const updateExportLabel = language => {
+      button.textContent = language === 'en' ? 'Export telemetry JSON' : 'Exportar telemetria JSON';
+    };
+    updateExportLabel(document.documentElement?.lang || (tr('pt', 'en') === 'en' ? 'en' : 'pt-BR'));
+    const languageMenu = document.querySelector('#language');
+    languageMenu?.addEventListener('change', event => {
+      updateExportLabel(event.currentTarget?.value || languageMenu.value);
+    });
+    button.hidden = false;
+    button.addEventListener('click', event => {
+      if (!event.isTrusted) return;
+      flush();
+      const current = {
+        chronologicalMs: Math.max(0, now() - session.startedAt),
+        openMs: session.openMs, interactionMs: session.interactionMs,
+        offlineElapsedMs: session.offlineElapsedMs || 0, offlineAppliedMs: session.offlineAppliedMs || 0, suspendedMs: session.suspendedMs,
+        decisions: session.decisions, decisionTypes: session.decisionTypes,
+        maxDecisionGapMs: Math.max(session.maxDecisionGapMs, session.gapMs),
+        firstSendMs: session.firstSendMs, firstRecipeMs: session.firstRecipeMs,
+        firstSpecializationMs: session.firstSpecializationMs,
+      };
+      const exported = {
+        schema: 'veios-playtest-telemetry-v1',
+        definitions: {
+          chronologicalMs: 'wall-clock duration since this playtest report started, including hidden and offline periods',
+          openMs: 'foreground visible time; includes foreground timer suspensions, which are also reported separately',
+          interactionMs: 'foreground focused time in the 60 seconds after a trusted pointer or keyboard input; pointer inspections count as activity but not as decisions',
+          offlineElapsedMs: 'wall-clock time since the last save when the game resumed',
+          offlineAppliedMs: 'offline simulation time actually applied to resources and expeditions; capped at 8 hours per catch-up and never multiplied by the visible x20 setting',
+          suspendedMs: 'foreground time beyond the first 5 seconds of a delayed timer interval; excluded from decision-gap time',
+          decisions: 'accepted explicit expedition sends/retreats, completion-order changes, profession start/stop, confirmed class/specialization, changed floor, equipment, successful enchant, inventory reorder, and accepted party preset changes; previews, unchanged selections, repeated-floor selections and automatic sends excluded',
+          maxDecisionGapMs: 'longest visible foreground interval without an accepted decision; includes time before the first decision and up to export/hide; excludes hidden, offline and suspended time',
+          firstSendMs: 'elapsed wall-clock time from report start to first accepted expedition send',
+          firstRecipeMs: 'elapsed wall-clock time to first completed crafted recipe; gathering alone does not count',
+          firstSpecializationMs: 'elapsed wall-clock time to first confirmed specialization choice',
+          personalData: 'none; no names, free text, network requests, device details or random identifiers are exported',
+        },
+        session: current,
+      };
+      const url = URL.createObjectURL(new Blob([JSON.stringify(exported, null, 2)], { type: 'application/json' }));
+      const link = document.createElement('a');
+      link.href = url; link.download = 'veios-playtest-telemetry.json'; link.click(); URL.revokeObjectURL(url);
+    });
+  }
+  window.playtestTelemetry = { milestone, offlineApplied, decision, reset };
+  persist();
+})();
+</script>
 <script>const $=s=>document.querySelector(s);
 const SK={min:tr('Mineração', 'Mining'),frg:tr('Forja', 'Smithing'),wc:tr('Corte', 'Woodcutting'),arc:tr('Arcoaria', 'Fletching'),ext:tr('Extração', 'Crystal mining'),enc:tr('Artesanato Arcano', 'Arcane Crafting'),runa:tr('Encantamento','Enchanting')};
 const SKC={min:'min',frg:'min',wc:'wc',arc:'wc',ext:'ext',enc:'ext',runa:'ext'};
@@ -1694,11 +1940,21 @@ function specializationUnlocked(key) {
 function specializationEffect(run, hero) {
   const id = run.specializations?.[hero.id];
   const record = SPECIALIZATIONS.get(id);
+  if (specializationProfile(run) === 'legacy-specialization-v0') {
+    if (record?.baseClassId !== hero.cls) return null;
+    return id === 'arqueiro-ofensivo' ? 'fixture_effect_a' : id === 'arqueiro-defensivo' ? 'fixture_effect_b' : null;
+  }
   return record?.baseClassId === hero.cls ? record.effectKey : null;
 }
 function selectHeroSpecialization(heroId, specializationId) {
   const hero = S.heroes.find(item => item.id === Number(heroId));
+  const previous = hero?.specializationId;
   if (!hero || !chooseSpecialization(hero, specializationId, SPECIALIZATIONS, !!S.dg, specializationUnlocked)) return false;
+  if (typeof rememberPresetSpecialization === 'function' && !rememberPresetSpecialization(hero)) return false;
+  if (previous !== specializationId) {
+    window.playtestTelemetry?.milestone('first_specialization');
+    window.playtestTelemetry?.decision('specialization_confirm');
+  }
   save();
   return true;
 }
@@ -1718,7 +1974,8 @@ function iname(base, tier) {
   return tr(item.n + ' de ' + material.toLowerCase(), material + ' ' + item.n.toLowerCase());
 }
 function istats(item) {
-  const stats = Object.fromEntries(Object.entries(BASES[item.b].st).map(([k,v])=>[k,Math.round(v*TMUL[item.t-1])]));
+  const baseStats = item.b === 'colete' && item.t === 1 ? {def:1} : BASES[item.b].st;
+  const stats = Object.fromEntries(Object.entries(baseStats).map(([k,v])=>[k,Math.round(v*TMUL[item.t-1])]));
   for (const [key,bonus] of Object.entries(ENCHANTMENTS[item.rune]?.stats || {})) add(stats,key,bonus);
   return stats;
 }
@@ -1778,7 +2035,7 @@ function T(){const a=cur();return a?2400*(1-Math.min(.4,(L(a.sk)-a.lvl)*.015)):2
 function gainSk(sk,x){const b=L(sk);S.xp[sk]+=x;if(L(sk)>b&&!quiet)toast(SK[sk] + tr(' subiu para o nível ', ' reached level ') + L(sk))}
 function act(){const a=cur();if(!a)return false;
   if(a.k==='g'){if(lockG(a.id))return false;add(S.mat,a.id,1);gainSk(a.sk,a.xp);if(!quiet && a.sk==='min') harvest={id:a.id,time:Date.now(),count:1,xp:a.xp};return true}
-  if(L(a.sk)<a.lvl||!has(a.in))return false;for(const[k,q]of Object.entries(a.in))S.mat[k]-=q;S.gear.push({u:S.uid++,b:a.b,t:a.t});gainSk(a.sk,a.xp);heroDirty=true;return true}
+  if(L(a.sk)<a.lvl||!has(a.in))return false;for(const[k,q]of Object.entries(a.in))S.mat[k]-=q;S.gear.push({u:S.uid++,b:a.b,t:a.t});window.playtestTelemetry?.milestone('first_recipe');gainSk(a.sk,a.xp);heroDirty=true;return true}
 function step(dt){if(!S.act)return 0;let n=0;S.prog+=dt;while(S.act&&S.prog>=T()){S.prog-=T();if(act())n++;else{S.act=null;S.prog=0;if(!quiet)toast(tr('Faltam materiais: ofício parado', 'Out of materials. Crafting stopped.'))}}return n}
 
 /* masmorra */
@@ -1797,7 +2054,7 @@ const party=()=>typeof activePresetHeroes==='function'?activePresetHeroes():S.he
 const expeditionParty=run=>run?(Array.isArray(run.partyIds)?run.partyIds:Object.keys(run.u||{}).map(Number)).map(id=>S.heroes.find(hero=>hero.id===Number(id))).filter(Boolean):[];
 const U=h=>S.dg.u[h.id];
 const fmt=ms=>{const t=Math.ceil(ms/1000);return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')};
-function send(id, floor) {
+function send(id, floor, explicit = true) {
   if (S.dg) return;
   const dungeon = dun(id);
   if (!dungeon || !dunOpen(dungeon) || floor < 1 || floor > Math.min(cleared(id) + 1, FLOORS)) return;
@@ -1808,6 +2065,7 @@ function send(id, floor) {
   S.dg = makeExpedition(dungeon, floor, roster.map(hero => ({...hero, cx:{...hero.cx}, eq:{...hero.eq}})), seed);
   startWave(S.dg, dungeon, true);
   S.dg.startOdds = preview.chance;
+  if (explicit) { window.playtestTelemetry?.milestone('first_send'); window.playtestTelemetry?.decision('expedition_send'); }
   S.sel = { d: id, f: floor };
   if (!quiet) save();
 }
@@ -1827,9 +2085,9 @@ function finish(ok,abort){const R=S.dg,D=dun(R.d),bank={};if(abort)closeWaveRepo
   if(ok&&R.f>cleared(R.d)){S.cl[R.d]=R.f;if(!quiet)toast(`${D.n} · ${tr('Andar','Floor')} ${R.f} ${tr('concluído','cleared')}!`)}
   if (!abort) add(S.attempts, floorKey(D, R.f), 1);
   S.best=Object.values(S.cl).reduce((a,b)=>a+b,0);S.runs++;S.lastRun={ok,abort:!!abort,d:R.d,f:R.f,bag:bank,xp:R.xp,wave:R.w,pacing:R.pacing,waveCount:runWaveCount(R),log:R.log.slice()};S.dg=null;syncHeroes();heroDirty=true;if(ok)S.sel={d:R.d,f:Math.min(FLOORS,cleared(R.d)+1)};
-  if(abort||S.then==='voltar'){if(!quiet)save();return;}send(R.d,S.then==='proximo'&&ok?Math.min(FLOORS,R.f+1):R.f)}
+  if(abort||S.then==='voltar'){if(!quiet)save();return;}send(R.d,S.then==='proximo'&&ok?Math.min(FLOORS,R.f+1):R.f,false)}
 document.addEventListener('change',e=>{
-  if(e.target.id==='then'){S.then=e.target.value;save()}
+  if(e.target.id==='then'){const changed=S.then!==e.target.value;S.then=e.target.value;if(changed)window.playtestTelemetry?.decision('expedition_completion_order');save()}
   if(e.target.id==='fast'){S.fast=e.target.checked;render();save()}
 });
 
@@ -2001,11 +2259,16 @@ function specializationCueHistory(run) {
   if (!run.specializationCues?.length) return '';
   const rows = run.specializationCues.map(cue => {
     const hero = S.heroes.find(h => h.id === cue.hero);
-    const offensive = cue.kind === 'offensive';
-    const art = offensive ? 'ofensiva' : 'defensiva';
-    const message = offensive
-      ? tr(`${hero?.n || tr('Arqueiro','Archer')} acertou com +50% de dano da Ofensiva.`,`${hero?.n || 'Archer'} hit with Offensive’s +50% damage.`)
-      : tr(`${hero?.n || tr('Arqueiro','Archer')} evitou um golpe graças à redução de 15 p.p. da Defensiva.`,`${hero?.n || 'Archer'} avoided a hit with Defensive’s 15 pp reduction.`);
+    const opening = cue.kind === 'opening';
+    const magicCounter = cue.kind === 'magic-counter';
+    const art = opening || cue.kind === 'offensive' ? 'ofensiva' : 'defensiva';
+    const message = opening
+      ? tr(`${hero?.n || tr('Arqueiro','Archer')} causou o dobro de dano no primeiro disparo contra um inimigo íntegro.`,`${hero?.n || 'Archer'} dealt double damage with the opening shot against an unhurt enemy.`)
+      : magicCounter
+        ? tr(`${hero?.n || tr('Arqueiro','Archer')} reduziu pela metade o golpe mágico e contra-atacou ${battleEnemyName(cue.foe,run)} por ${cue.counterDamage} de dano.`,`${hero?.n || 'Archer'} halved the magic hit and counterattacked ${battleEnemyName(cue.foe,run)} for ${cue.counterDamage} damage.`)
+        : cue.kind === 'offensive'
+          ? tr(`${hero?.n || tr('Arqueiro','Archer')} acertou com +50% de dano da regra antiga da Ofensiva.`,`${hero?.n || 'Archer'} hit with the legacy Offensive rule’s +50% damage.`)
+          : tr(`${hero?.n || tr('Arqueiro','Archer')} evitou um golpe graças à redução de 15 p.p. da regra antiga da Defensiva.`,`${hero?.n || 'Archer'} avoided a hit with the legacy Defensive rule’s 15 pp reduction.`);
     return `<li><img src="${artUrl('specializations',art)}" width="24" height="24" alt=""><span>${message}</span></li>`;
   }).join('');
   return `<section class="shots spec-cues"><h3>${tr('Especialização em ação','Specialization in action')}</h3><ul>${rows}</ul></section>`;
@@ -2129,7 +2392,7 @@ function load(){try{const v=JSON.parse(localStorage.getItem(saveKey));return v&&
 function catchUp(now){
   const then=Number(S.last)||now,el=Math.max(0,now-then);S.last=now;
   if(el===0)return;
-  const m0={...S.mat},b0=S.best,off=Math.min(el,8*3600e3);quiet=true;step(off);if(S.dg)stepRun(off);quiet=false;
+  const m0={...S.mat},b0=S.best,off=Math.min(el,8*3600e3);window.playtestTelemetry?.offlineApplied(el,off);quiet=true;step(off);if(S.dg)stepRun(off);quiet=false;
   const g=Object.keys(S.mat).filter(k=>(S.mat[k]||0)!==(m0[k]||0)).map(k=>{const x=(S.mat[k]||0)-(m0[k]||0);return(x>0?'+':'')+x+' '+nm(k)});
   if(S.best>b0)g.unshift(`${S.best-b0} ${tr("andar(es) concluído(s)","floor(s) cleared")}`);
   if(el>5000&&g.length)setTimeout(()=>toast(`${tr("Tempo fora","Time away")} · ${Math.round(off/60000)} min · ${g.join(', ')}`),300);
@@ -2138,24 +2401,26 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
   if(d.eqOpen){equipmentMenu={heroId:Number(d.h),slot:d.eqOpen};equipmentMenuFocus=null;if(!equipmentHistoryOpen){history.pushState({...history.state,equipmentBag:true},'');equipmentHistoryOpen=true}render();($(`[data-eq-select][data-h="${d.h}"]`)||$(`[data-eq-cancel="${d.h}"]`))?.focus?.();return}
   if(d.eqCancel){const id=Number(d.eqCancel),slot=equipmentMenu?.slot;closeEquipmentMenu();equipmentMenuFocus=null;render();$(`[data-eq-open][data-h="${id}"][data-eq-open="${slot}"]`)?.focus?.();return}
   if(d.eqRemove||d.eqSelect){const hero=S.heroes.find(x=>x.id===Number(d.h)),slot=d.slot;if(!hero||S.dg||!['arma','armadura'].includes(slot))return;
+    const previousEquipment = hero.eq[slot];
     if(d.eqRemove) hero.eq[slot]=null;
     else {const chosen=gear(Number(d.eqSelect));if(!chosen||BASES[chosen.b].slot!==slot||!BASES[chosen.b].cls.includes(hero.cls))return;
       const current=gear(hero.eq[slot]);
       if(!current||equipmentVariantKey(current)!==equipmentVariantKey(chosen)){const replacement=S.gear.filter(g=>equipmentVariantKey(g)===equipmentVariantKey(chosen)&&BASES[g.b].cls.includes(hero.cls)&&(!owner(g.u)||owner(g.u)===hero)).sort((a,b)=>a.u-b.u)[0];if(!replacement)return;hero.eq[slot]=replacement.u;}}
+    if (hero.eq[slot] !== previousEquipment) window.playtestTelemetry?.decision('equipment_change');
     closeEquipmentMenu();equipmentMenuFocus=null;save();render();$(`[data-eq-open][data-h="${hero.id}"][data-eq-open="${slot}"]`)?.focus?.();return}
   if(d.runes){S.tab='oficios';S.sk='runa';render();return}
-  if(d.enchant){if(enchantWeapon(Number(d.weapon),d.enchant))render();return}
+  if(d.enchant){if(enchantWeapon(Number(d.weapon),d.enchant)){window.playtestTelemetry?.decision('successful_enchant');render()}return}
   if(d.invTab&&typeof invState==='function'){invState().invTab=d.invTab;save();render();return}
   if(d.invReorder&&typeof invState==='function'){invReorder=!invReorder;render();return}
   if(d.invReset&&typeof invState==='function'){invState().invSort='tier';delete S.invOrder?.[S.invTab];save();render();return}
-  if(d.invMove&&typeof invMove==='function'){const key=d.invKey;if(invMove(S.invTab,key,Number(d.invMove))){render();$(`[data-inv-move="${d.invMove}"][data-inv-key="${CSS.escape(key)}"]`)?.focus?.()}return}
-  if(d.presetSelect&&typeof presetState==='function'){if(S.dg)return;presetState();S.activePreset=Number(d.presetSelect);save();render();return}
-  if(d.presetNew&&typeof createPreset==='function'){if(S.dg)return;createPreset();render();return}
-  if(d.presetDel&&typeof deletePreset==='function'){if(!S.dg&&deletePreset(d.presetDel))render();return}
-  if(d.presetHero&&typeof togglePresetHero==='function'){if(!S.dg&&togglePresetHero(d.presetId,d.presetHero))render();return}
+  if(d.invMove&&typeof invMove==='function'){const key=d.invKey;if(invMove(S.invTab,key,Number(d.invMove))){window.playtestTelemetry?.decision('inventory_reorder');render();$(`[data-inv-move="${d.invMove}"][data-inv-key="${CSS.escape(key)}"]`)?.focus?.()}return}
+  if(d.presetSelect&&typeof selectPreset==='function'){const previous=S.activePreset;if(selectPreset(d.presetSelect)){if(S.activePreset!==previous)window.playtestTelemetry?.decision('party_preset_change');render()}return}
+  if(d.presetNew&&typeof createPreset==='function'){if(S.dg)return;const created=createPreset();if(created!==false)window.playtestTelemetry?.decision('party_preset_change');render();return}
+  if(d.presetDel&&typeof deletePreset==='function'){if(!S.dg&&deletePreset(d.presetDel)){window.playtestTelemetry?.decision('party_preset_change');render()}return}
+  if(d.presetHero&&typeof togglePresetHero==='function'){if(!S.dg&&togglePresetHero(d.presetId,d.presetHero)){window.playtestTelemetry?.decision('party_preset_change');render()}return}
   if(d.tab){if(equipmentMenu){closeEquipmentMenu();equipmentMenuFocus=null}S.tab=d.tab;render();return}
   if(d.sk){S.sk=d.sk;render();return}
-  if(d.act){harvest=null;if(d.act==='stop'){S.act=null;S.prog=0}else{S.act=d.act;S.prog=0}save();render();return}
+  if(d.act){harvest=null;if(d.act==='stop'){S.act=null;S.prog=0}else{S.act=d.act;S.prog=0}window.playtestTelemetry?.decision('profession_start_or_stop');save();render();return}
   if(d.specPreview){
     pendingSpecialization={heroId:Number(d.h),id:d.specPreview};
     render();
@@ -2190,6 +2455,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
     S.pend = null;
     if(equipmentMenu?.heroId===hero.id){closeEquipmentMenu();equipmentMenuFocus=null}
     hero.cls = d.cls;
+    window.playtestTelemetry?.decision('class_confirm');
     if (SPECIALIZATIONS.get(hero.specializationId)?.baseClassId !== hero.cls) delete hero.specializationId;
     for (const slot of ['arma','armadura']) {
       const item = gear(hero.eq[slot]);
@@ -2200,16 +2466,16 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
     render();
     return;
   }
-  if(d.fl){S.sel={d:d.dun,f:+d.fl};save();render();return}
-  if(d.dg==='send'){send(S.sel.d,S.sel.f);render()}else if(d.dg==='abort'&&S.dg){finish(false,true);render()}});
+  if(d.fl){const changed=S.sel?.d!==d.dun||S.sel?.f!==+d.fl;S.sel={d:d.dun,f:+d.fl};if(changed)window.playtestTelemetry?.decision('floor_select');save();render();return}
+  if(d.dg==='send'){send(S.sel.d,S.sel.f);render()}else if(d.dg==='abort'&&S.dg){window.playtestTelemetry?.decision('expedition_retreat');finish(false,true);render()}});
 document.addEventListener('focusin',e=>{const b=e.target.closest?.('[data-eq-select], [data-eq-remove], [data-eq-cancel]');if(!b)return;const d=b.dataset;equipmentMenuFocus=d.eqSelect?{kind:'select',value:d.eqSelect}:d.eqRemove?{kind:'remove'}:{kind:'cancel',value:d.eqCancel}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&equipmentMenu){e.preventDefault();const {heroId,slot}=closeEquipmentMenu();equipmentMenuFocus=null;render();$(`[data-eq-open][data-h="${heroId}"][data-eq-open="${slot}"]`)?.focus?.()}});
 window.addEventListener('popstate',()=>{if(!equipmentMenu)return;const {heroId,slot}=equipmentMenu;equipmentMenu=null;equipmentHistoryOpen=false;equipmentMenuFocus=null;render();$(`[data-eq-open][data-h="${heroId}"][data-eq-open="${slot}"]`)?.focus?.()});
 document.addEventListener('change',e=>{
   if(e.target.id==='enchant-weapon'){selectedWeapon=Number(e.target.value);render();$('#enchant-weapon')?.focus();return}
   if(e.target.id==='inv-sort'&&typeof invState==='function'){invState().invSort=e.target.value;save();render();$('#inv-sort')?.focus();return}
-  if(e.target.id==='preset-name'&&typeof renamePreset==='function'){if(!S.dg&&renamePreset(e.target.dataset.presetId,e.target.value))render();return}
-  if(e.target.id==='preset-raid'&&typeof togglePresetRaid==='function'){if(!S.dg&&togglePresetRaid(e.target.dataset.presetId))render();return}
+  if(e.target.id==='preset-name'&&typeof renamePreset==='function'){const preset=presetState().find(item=>item.id===Number(e.target.dataset.presetId)),previous=preset?.name;if(!S.dg&&renamePreset(e.target.dataset.presetId,e.target.value)){if(preset?.name!==previous)window.playtestTelemetry?.decision('party_preset_change');render()}return}
+  if(e.target.id==='preset-raid'&&typeof togglePresetRaid==='function'){if(!S.dg&&togglePresetRaid(e.target.dataset.presetId)){window.playtestTelemetry?.decision('party_preset_change');render()}return}
 });
 document.addEventListener('dragstart',e=>{const card=e.target.closest?.('[data-inv-drag]');if(!card||typeof invDragKey==='undefined')return;invDragKey=card.dataset.invDrag;card.classList.add('dragging')});
 document.addEventListener('dragend',e=>{const card=e.target.closest?.('[data-inv-drag]');card?.classList.remove('dragging');if(typeof invDragKey!=='undefined')invDragKey=null});
@@ -2228,6 +2494,7 @@ $('#reset').addEventListener('click', e => {
   delete button.dataset.armed;
   button.textContent = resetLabel();
   S = minePlaytest ? mineCheckpoint() : fresh();
+  window.playtestTelemetry?.reset();
   if (minePlaytest && paceOne) S.fast = false;
   harvest=null;selectedWeapon=null;
   $('#fast').checked = S.fast;
