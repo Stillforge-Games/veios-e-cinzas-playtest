@@ -530,7 +530,10 @@ const language = (() => {
   }
   catch { return 'pt-BR'; }
 })();
-const tr = (portuguese, english) => language === 'en' ? english : portuguese;
+// New UI text: tr(null, 'English'). PT-BR falls back to EN until it is translated (AGENTS.md language rule).
+const tr = (portuguese, english) => language === 'en' || portuguese == null || portuguese === '' ? english : portuguese;
+// Content records ({en, 'pt-BR'?}): same fallback.
+const localized = record => (record && (record[language] || record.en)) || '';
 const numberLabel = n => n.toLocaleString(language, { maximumFractionDigits: 1 });
 
 function setupLanguage() {
@@ -1252,7 +1255,9 @@ const specializationRuleKeys = {
 };
 (function (root) {
   const BASE_CLASSES = new Set(['guerreiro', 'arqueiro', 'mago', 'clerigo']);
-  const LANGUAGES = ['pt-BR', 'en'];
+  // EN is required; PT-BR is optional until translation (AGENTS.md language rule).
+  const LANGUAGES = ['en'];
+  const OPTIONAL_LANGUAGES = ['pt-BR'];
   const REQUIRED = ['id', 'baseClassId', 'name', 'tradeoff', 'effectKey', 'unlockKey', 'artKey'];
 
   function loadSpecializations(records, rules = {}) {
@@ -1270,7 +1275,7 @@ const specializationRuleKeys = {
       ids.add(record.id);
       if (!classes.has(record.baseClassId)) throw new Error(`Unknown base class: ${record.baseClassId}`);
       for (const field of ['name', 'tradeoff']) {
-        if (!record[field] || typeof record[field] !== 'object' || LANGUAGES.some(language => typeof record[field][language] !== 'string' || !record[field][language].trim()))
+        if (!record[field] || typeof record[field] !== 'object' || (LANGUAGES.some(language => typeof record[field][language] !== 'string' || !record[field][language].trim()) || OPTIONAL_LANGUAGES.some(language => language in record[field] && typeof record[field][language] !== 'string')))
           throw new Error(`Missing ${field} translation for ${record.id}`);
       }
       if (!effects.has(record.effectKey)) throw new Error(`Unknown effect key: ${record.effectKey}`);
@@ -2199,8 +2204,8 @@ function specializationPicker(hero, lockedRun) {
   const active = options.find(option => option.id === selected);
   return `<section class="spec-picker" aria-label="${tr('Especialização do arqueiro','Archer specialization')}">
     <div class="spec-picker-head"><b>${tr('Teste de especialização','Specialization playtest')}</b><span>${blocked}</span></div>
-    <div class="spec-grid">${options.map(option => `<button type="button" class="spec-card ${selected===option.id?'on':''}" style="--c:${option.id.endsWith('ofensivo')?'var(--min)':'var(--up)'}" data-spec-preview="${option.id}" data-h="${hero.id}" aria-pressed="${selected===option.id}" ${blocked?'disabled':''}><img class="spec-badge" src="${artUrl('specializations',option.artKey)}" width="24" height="24" alt=""><span class="spec-meta"><b>${option.name[language]}${hero.specializationId===option.id?' · ✓':''}</b><span class="spec-tradeoff">${option.tradeoff[language]}</span></span></button>`).join('')}</div>
-    <div class="spec-actions"><small>${active ? tr('Prévia da escolha','Choice preview')+': '+active.name[language] : tr('Sem escolha confirmada','No confirmed choice')}</small><span><button type="button" class="btn ghost" data-spec-cancel="${hero.id}" ${!pendingSpecialization||pendingSpecialization.heroId!==hero.id?'disabled':''}>${tr('Cancelar','Cancel')}</button> <button type="button" class="btn spec-confirm" data-spec-confirm="${hero.id}" ${blocked||!pendingSpecialization||pendingSpecialization.heroId!==hero.id||pendingSpecialization.id===hero.specializationId?'disabled':''}>${tr('Confirmar escolha','Confirm choice')}</button></span></div>
+    <div class="spec-grid">${options.map(option => `<button type="button" class="spec-card ${selected===option.id?'on':''}" style="--c:${option.id.endsWith('ofensivo')?'var(--min)':'var(--up)'}" data-spec-preview="${option.id}" data-h="${hero.id}" aria-pressed="${selected===option.id}" ${blocked?'disabled':''}><img class="spec-badge" src="${artUrl('specializations',option.artKey)}" width="24" height="24" alt=""><span class="spec-meta"><b>${localized(option.name)}${hero.specializationId===option.id?' · ✓':''}</b><span class="spec-tradeoff">${localized(option.tradeoff)}</span></span></button>`).join('')}</div>
+    <div class="spec-actions"><small>${active ? tr('Prévia da escolha','Choice preview')+': '+localized(active.name) : tr('Sem escolha confirmada','No confirmed choice')}</small><span><button type="button" class="btn ghost" data-spec-cancel="${hero.id}" ${!pendingSpecialization||pendingSpecialization.heroId!==hero.id?'disabled':''}>${tr('Cancelar','Cancel')}</button> <button type="button" class="btn spec-confirm" data-spec-confirm="${hero.id}" ${blocked||!pendingSpecialization||pendingSpecialization.heroId!==hero.id||pendingSpecialization.id===hero.specializationId?'disabled':''}>${tr('Confirmar escolha','Confirm choice')}</button></span></div>
   </section>`;
 }
 function vHerois(){const lockedRun=!!S.dg;
