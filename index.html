@@ -206,7 +206,7 @@ footer{color:var(--mute);font-size:13px;margin-top:20px;display:flex;justify-con
 .navigation{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:14px}
 .navigation .tabs{margin-bottom:0}
 .navigation select{width:auto}
-.forecast,.dispatch-options{padding:12px 14px;margin:12px 0;border:1px solid var(--line);border-left:3px solid var(--tc);border-radius:6px;background:var(--bg)}
+.forecast{padding:12px 14px;margin:12px 0;border:1px solid var(--line);border-left:3px solid var(--tc);border-radius:6px;background:var(--bg)}
 .forecast.certain{border-left-color:var(--up)}
 .battle-journal { margin:10px 0 14px; }
 .battle-journal h3 { margin-bottom:6px; }
@@ -743,7 +743,7 @@ function sample(list, random) {
 }
 
 function makeExpedition(dungeon, floor, heroes, seed) {
-  const run = { d: dungeon.id, f: floor, seed, pacing: 'checkpoint-v2', waveCount: WAVES, segmentCleared: false, reinforcing: false, tactic: S.tactic || 'assault', t: 0, w: 0, carry: 0, u: {},
+  const run = { d: dungeon.id, f: floor, seed, pacing: 'checkpoint-v2', waveCount: WAVES, segmentCleared: false, reinforcing: false, combatProfile: 'fixed-attack-v1', t: 0, w: 0, carry: 0, u: {},
     partyIds: heroes.map(hero => hero.id),
     specializations: Object.fromEntries(heroes.map(hero => [hero.id, hero.specializationId || null])),
     fight: null, bag: {}, xp: 0, log: [['depart', dungeon.id, floor]] };
@@ -881,7 +881,7 @@ function recoverParty(run, heroes, seconds, starting) {
 // The opening exchange runs at combat speed so dispatch gives immediate feedback.
 function encounterClock(run, heroes) {
   const rehearsal = {
-    seed: run.seed, tactic: run.tactic, specializations: run.specializations,
+    seed: run.seed, tactic: run.tactic, combatProfile: run.combatProfile, specializations: run.specializations,
     fight: { foes: run.fight.foes.map(foe => ({ ...foe })) }
   };
   const team = heroes.map(h => ({ h, u: { ...run.u[h.id] }, st: hs(h) }));
@@ -950,7 +950,7 @@ function recordSpecializationCue(run, hero, kind, live) {
 
 function fightTick(run, team, live) {
   const foes = run.fight.foes;
-  const offense = run.tactic === 'assault' ? 1.1 : 1;
+  const offense = run.tactic === 'guard' ? 1 : run.tactic === 'assault' || run.combatProfile === 'fixed-attack-v1' ? 1.1 : 1;
   const incoming = run.tactic === 'guard' ? .9 : 1;
   for (const { h, u, st } of team) {
     const targets = foes.filter(e => e.hp > 0);
@@ -1164,7 +1164,7 @@ function floorPreview(dungeon, floor) {
   const roster = party();
   if (!roster.length) return { wins: [], losses: [], attempts: S.attempts[floorKey(dungeon, floor)] || 0, base: 0, bonus: 0, chance: 0, xpPerMinute: 0 };
   const key = floorKey(dungeon, floor);
-  const lineup = JSON.stringify([S.tactic, roster.map(h => [h.id, h.cls, h.specializationId || null, h.xp, h.cx[h.cls], hs(h)])]);
+  const lineup = JSON.stringify(roster.map(h => [h.id, h.cls, h.specializationId || null, h.xp, h.cx[h.cls], hs(h)]));
   let routes = previewCache.get(key);
   if (routes?.lineup !== lineup) {
     routes = { lineup, wins: [], losses: [] };
@@ -1750,7 +1750,7 @@ function mineCheckpoint() {
   Object.assign(archer, { xp:121, cls:'arqueiro', cx:{arqueiro:72}, eq:{arma:3,armadura:null} });
   return Object.assign(s, {
     cl:{mina:3}, best:3, runs:3, attempts:{'mina/1':1,'mina/2':1,'mina/3':1},
-    sel:{d:'mina',f:3}, tab:'masmorra', tactic:'assault', fast:true, act:null
+    sel:{d:'mina',f:3}, tab:'masmorra', fast:true, act:null
   });
 }
 const gear=u=>S.gear.find(g=>g.u===u);
@@ -2089,21 +2089,8 @@ function battleLog(entries, run) {
 
 function dispatchOptions() {
   const recruit = party().find(h => h.cls === 'recruta');
-  return `<div class="dispatch-options">
-    <label class="then">${tr('Tática do grupo', 'Party tactic')} <select id="tactic">
-      <option value="assault" ${S.tactic !== 'guard' ? 'selected' : ''}>${tr('Ataque · cause 10% mais dano', 'Assault · deal 10% more damage')}</option>
-      <option value="guard" ${S.tactic === 'guard' ? 'selected' : ''}>${tr('Guarda · receba 10% menos dano', 'Guard · take 10% less damage')}</option>
-    </select></label>
-    ${recruit ? `<button class="recruit-link" data-tab="herois">${tr('Escolher classe para ', 'Choose a class for ')}${recruit.n}</button>` : ''}
-  </div>`;
+  return recruit ? `<div><button class="recruit-link" data-tab="herois">${tr('Escolher classe para ', 'Choose a class for ')}${recruit.n}</button></div>` : '';
 }
-document.addEventListener('change', e => {
-  if (e.target.id !== 'tactic' || S.dg) return;
-  S.tactic = e.target.value === 'guard' ? 'guard' : 'assault';
-  save();
-  render();
-  $('#tactic')?.focus();
-});
 function vMasmorra(){
   if(S.dg)return`<section class="panel active-expedition">${landscape(S.dg.d)}<div id="live">${vLive()}</div><div class="acts">${thenSel()}<button class="btn ghost" data-dg="abort">${tr("Recuar agora (metade do saque)", "Retreat now (keep half the loot)")}</button></div></section>`;
   if(!S.sel||!dunOpen(dun(S.sel.d))||S.sel.f>cleared(S.sel.d)+1){const D=DUN.filter(dunOpen).find(d=>cleared(d.id)<FLOORS)||DUN[0];S.sel={d:D.id,f:Math.min(FLOORS,cleared(D.id)+1)}}
@@ -2253,6 +2240,7 @@ $('#reset').addEventListener('click', e => {
 function start(d){S=d&&d.heroes&&d.cl?d:load()||(minePlaytest?mineCheckpoint():demo());
   S.attempts ??= {};
   S.xp.runa ??= 0;
+  delete S.tactic;
   if (minePlaytest && paceOne) S.fast = false;
   if (S.dg && S.dg.seed == null) S.dg.seed = initialSeed(dun(S.dg.d), S.dg.f, 0);
   catchUp(Date.now());save();
