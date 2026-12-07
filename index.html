@@ -499,6 +499,14 @@ details summary{cursor:pointer;color:var(--mute);font-size:14px}
 .preset-bar-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .preset-bar-head small, .preset-raid-note { color: var(--mute); font-size: 12px; }
 .preset-chip:focus-visible, .preset-hero:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.telemetry-log{width:min(640px,calc(100vw - 24px));max-height:calc(100dvh - 24px);background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:16px}
+.telemetry-log::backdrop{background:rgba(0,0,0,.6)}
+.telemetry-log h2{font:500 20px "Pixelify Sans",monospace;margin:0 0 4px}
+.telemetry-log p{color:var(--mute);font-size:14px;margin:0 0 10px}
+.telemetry-log textarea{width:100%;box-sizing:border-box;min-height:40dvh;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px;font:12px/1.4 ui-monospace,monospace;resize:vertical}
+.telemetry-log .acts{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin-top:10px}
+.telemetry-log .acts small{margin-right:auto;color:var(--mute)}
+.telemetry-log .btn{min-height:44px}
 .save-transfer{margin-top:12px;display:grid;gap:8px}
 .save-transfer p{margin:0;color:var(--mute);font-size:13px}
 .save-transfer textarea{width:100%;box-sizing:border-box;font:12px/1.4 ui-monospace,monospace;word-break:break-all;resize:vertical}
@@ -552,7 +560,7 @@ details summary{cursor:pointer;color:var(--mute);font-size:14px}
   </div>
   <div class="navigation"><nav class="tabs" id="tabs"></nav><select id="language" aria-label="Idioma / Language"><option value="pt-BR">Português</option><option value="en">English</option></select></div>
   <main id="view"></main>
-  <footer><span id="save-note"></span><span class="acts"><label class="then"><input type="checkbox" id="fast"><span id="speed-label"></span></label><button class="btn ghost" id="save-export"></button><button class="btn ghost" id="save-import"></button><button class="btn ghost" id="reset">Novo jogo</button><button class="btn ghost" id="telemetry-export" data-telemetry-export hidden>Exportar telemetria / Export telemetry</button></span></footer>
+  <footer><span id="save-note"></span><span class="acts"><label class="then"><input type="checkbox" id="fast"><span id="speed-label"></span></label><button class="btn ghost" id="save-export"></button><button class="btn ghost" id="save-import"></button><button class="btn ghost" id="reset">Novo jogo</button><button class="btn ghost" id="telemetry-export" data-telemetry-export hidden>Exportar telemetria / Export telemetry</button><button class="btn ghost" id="telemetry-view" data-telemetry-export hidden></button></span></footer>
   <section id="save-transfer" class="save-transfer" hidden>
     <p id="save-transfer-hint"></p>
     <textarea id="save-code" rows="4" spellcheck="false" autocomplete="off"></textarea>
@@ -562,16 +570,20 @@ details summary{cursor:pointer;color:var(--mute);font-size:14px}
 </div>
 <div id="toast"></div>
 
-<script>const minePlaytest = document.documentElement.dataset?.playtest === 'mine' ||
-  (typeof location !== 'undefined' && new URLSearchParams(location.search).get('playtest') === 'mine');
+<script>const playtestParam = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('playtest') : null;
+// ?playtest=new: new-game playtest from an empty save, with its own save and the local playtest log.
+// It also works on the published checkpoint build, which is marked data-playtest="mine".
+const newGamePlaytest = playtestParam === 'new';
+const minePlaytest = !newGamePlaytest && (document.documentElement.dataset?.playtest === 'mine' || playtestParam === 'mine');
 const paceOne = typeof location !== 'undefined' && new URLSearchParams(location.search).get('pace') === '1x';
-const saveKey = minePlaytest ? (paceOne ? 'veios-playtest-mine-1x-v1' : 'veios-playtest-mine-v1') : 'veios-cinzas-v4';
-const languageKey = minePlaytest ? (paceOne ? 'veios-playtest-language-1x' : 'veios-playtest-language') : 'veios-language';
+const saveKey = newGamePlaytest ? (paceOne ? 'veios-playtest-new-1x-v1' : 'veios-playtest-new-v1')
+  : minePlaytest ? (paceOne ? 'veios-playtest-mine-1x-v1' : 'veios-playtest-mine-v1') : 'veios-cinzas-v4';
+const languageKey = newGamePlaytest || minePlaytest ? (paceOne ? 'veios-playtest-language-1x' : 'veios-playtest-language') : 'veios-language';
 const language = (() => {
   try {
     const stored = localStorage.getItem(languageKey);
     if (stored) return stored === 'en' ? 'en' : 'pt-BR';
-    return minePlaytest && typeof navigator !== 'undefined' && /^en\b/i.test(navigator.language) ? 'en' : 'pt-BR';
+    return (minePlaytest || newGamePlaytest) && typeof navigator !== 'undefined' && /^en\b/i.test(navigator.language) ? 'en' : 'pt-BR';
   }
   catch { return 'pt-BR'; }
 })();
@@ -605,7 +617,7 @@ function setupLanguage() {
 }
 
 function resetLabel() {
-  return minePlaytest ? tr('Reiniciar teste', 'Restart playtest') : tr('Novo jogo', 'New game');
+  return minePlaytest || newGamePlaytest ? tr('Reiniciar teste', 'Restart playtest') : tr('Novo jogo', 'New game');
 }
 </script>
 <script>// Each material is banked once, on a successful floor clear in its own dungeon.
@@ -1808,13 +1820,18 @@ function vPresetsPanel(lockedRun) {
 }
 </script>
 <script>(() => {
-  if (!minePlaytest || typeof document === 'undefined' || typeof localStorage === 'undefined') return;
+  const newGame = typeof newGamePlaytest !== 'undefined' && newGamePlaytest;
+  if (!(minePlaytest || newGame) || typeof document === 'undefined' || typeof localStorage === 'undefined') return;
+  const mode = newGame ? 'new-game' : 'mine-checkpoint';
   const storageKey = `${saveKey}:telemetry-v1`;
+  const MAX_EVENTS = 200;
+  let closeLog = null;
   const now = () => Date.now();
   const empty = () => ({
     startedAt: now(), firstSendMs: null, firstRecipeMs: null, firstSpecializationMs: null,
     decisions: 0, decisionTypes: {}, maxDecisionGapMs: 0, gapMs: 0,
     openMs: 0, interactionMs: 0, offlineElapsedMs: 0, offlineAppliedMs: 0, suspendedMs: 0,
+    milestones: {}, events: [], eventsDropped: 0,
   });
   const read = () => {
     try {
@@ -1824,7 +1841,12 @@ function vPresetsPanel(lockedRun) {
     return { version: 1, current: empty() };
   };
   let data = read();
+  // A new-game report starts with its save: without a stored save, the game is about to create one.
+  if (newGame && localStorage.getItem(saveKey) === null) data = { version: 1, current: empty() };
   let session = data.current;
+  session.milestones ??= {};
+  session.events ??= [];
+  session.eventsDropped ??= 0;
   let lastTick = now();
   let lastInteraction = -Infinity;
   let wasVisible = !document.hidden;
@@ -1856,13 +1878,50 @@ function vPresetsPanel(lockedRun) {
     lastInteraction = now();
     persist();
   };
-  const milestone = name => {
-    const fields = { first_send: 'firstSendMs', first_recipe: 'firstRecipeMs', first_specialization: 'firstSpecializationMs' };
-    const field = fields[name];
-    if (!field || session[field] !== null) return false;
-    session[field] = Math.max(0, now() - session.startedAt);
+  // Every clock at one instant, relative to report start. No absolute timestamps leave the device.
+  const clocks = () => ({
+    chronologicalMs: Math.max(0, now() - session.startedAt),
+    openMs: session.openMs, interactionMs: session.interactionMs,
+    offlineElapsedMs: session.offlineElapsedMs || 0, offlineAppliedMs: session.offlineAppliedMs || 0,
+  });
+  const legacyFields = { first_send: 'firstSendMs', first_recipe: 'firstRecipeMs', first_specialization: 'firstSpecializationMs' };
+  const MILESTONES = new Set([
+    'first_reward', 'first_recipe', 'first_equip', 'first_class', 'first_send', 'first_synergy_send',
+    'first_expedition_start', 'first_result', 'first_win', 'first_automation',
+    'first_specialization_seen', 'first_specialization_unlocked_seen', 'first_specialization',
+  ]);
+  const plain = detail => {
+    const out = {};
+    for (const [key, value] of Object.entries(detail || {}))
+      if (['string', 'number', 'boolean'].includes(typeof value) || value === null) out[key] = value;
+    return out;
+  };
+  const milestone = (name, detail) => {
+    if (!MILESTONES.has(name) || session.milestones[name]) return false;
+    flush();
+    const at = clocks();
+    session.milestones[name] = { ...at, ...plain(detail) };
+    const field = legacyFields[name];
+    if (field && session[field] === null) session[field] = at.chronologicalMs;
     persist();
     return true;
+  };
+  const event = (type, detail) => {
+    if (session.events.length >= MAX_EVENTS) { session.eventsDropped += 1; persist(); return; }
+    flush();
+    session.events.push({ type, ...clocks(), ...plain(detail) });
+    persist();
+  };
+  const expeditionStart = detail => {
+    event('expedition_start', detail);
+    milestone('first_expedition_start', detail);
+    if (detail?.explicit === false) milestone('first_automation', { then: detail.then });
+    if (detail?.explicit && detail.equipped) milestone('first_synergy_send', detail);
+  };
+  const expeditionResult = detail => {
+    event('expedition_result', detail);
+    if (detail?.outcome !== 'retreat') milestone('first_result', detail);
+    if (detail?.outcome === 'win') milestone('first_win', detail);
   };
   const offlineApplied = (elapsedMilliseconds, appliedMilliseconds) => {
     const elapsed = Number(elapsedMilliseconds), applied = Number(appliedMilliseconds);
@@ -1873,6 +1932,7 @@ function vPresetsPanel(lockedRun) {
   };
   const reset = () => {
     data = { version: 1, current: empty() };
+    closeLog?.();
     session = data.current;
     lastTick = now();
     lastInteraction = -Infinity;
@@ -1891,53 +1951,105 @@ function vPresetsPanel(lockedRun) {
   window.addEventListener('pagehide', () => { flush(); wasVisible = false; persist(); });
   window.addEventListener('pageshow', () => { lastTick = now(); wasVisible = !document.hidden; });
   window.setInterval(flush, 1000);
-  const button = document.querySelector('#telemetry-export');
-  if (button) {
-    const updateExportLabel = language => {
-      button.textContent = language === 'en' ? 'Export telemetry JSON' : 'Exportar telemetria JSON';
+  const report = () => {
+    flush();
+    const current = {
+      ...clocks(), suspendedMs: session.suspendedMs,
+      decisions: session.decisions, decisionTypes: session.decisionTypes,
+      maxDecisionGapMs: Math.max(session.maxDecisionGapMs, session.gapMs),
+      firstSendMs: session.firstSendMs, firstRecipeMs: session.firstRecipeMs,
+      firstSpecializationMs: session.firstSpecializationMs,
+      milestones: session.milestones, events: session.events, eventsDropped: session.eventsDropped,
     };
-    updateExportLabel(document.documentElement?.lang || (tr('pt', 'en') === 'en' ? 'en' : 'pt-BR'));
-    const languageMenu = document.querySelector('#language');
-    languageMenu?.addEventListener('change', event => {
-      updateExportLabel(event.currentTarget?.value || languageMenu.value);
-    });
+    return {
+      schema: 'veios-playtest-telemetry-v2',
+      mode,
+      session: current,
+      definitions: {
+        mode: 'new-game: report starts when the empty save is created (?playtest=new); mine-checkpoint: report starts with the prepared Mine party',
+        chronologicalMs: 'wall-clock duration since this playtest report started, including hidden and offline periods',
+        openMs: 'foreground visible time; includes foreground timer suspensions, which are also reported separately',
+        interactionMs: 'foreground focused time in the 60 seconds after a trusted pointer or keyboard input; pointer inspections count as activity but not as decisions',
+        offlineElapsedMs: 'wall-clock time since the last save when the game resumed',
+        offlineAppliedMs: 'offline simulation time actually applied to resources and expeditions; capped at 8 hours per catch-up and never multiplied by the visible x20 setting',
+        suspendedMs: 'foreground time beyond the first 5 seconds of a delayed timer interval; excluded from decision-gap time',
+        decisions: 'accepted explicit expedition sends/retreats, completion-order changes, profession start/stop, confirmed class/specialization, changed floor, equipment, successful enchant, inventory reorder, and accepted party preset changes; previews, unchanged selections, repeated-floor selections and automatic sends excluded',
+        maxDecisionGapMs: 'longest visible foreground interval without an accepted decision; includes time before the first decision and up to export/hide; excludes hidden, offline and suspended time',
+        firstSendMs: 'elapsed wall-clock time from report start to first accepted expedition send (same as milestones.first_send.chronologicalMs)',
+        firstRecipeMs: 'elapsed wall-clock time to first completed crafted recipe; gathering alone does not count',
+        firstSpecializationMs: 'elapsed wall-clock time to first confirmed specialization choice',
+        milestones: 'first occurrence of each milestone, start = report start; each entry carries every clock (chronologicalMs, openMs, interactionMs, offlineElapsedMs, offlineAppliedMs) at that instant. Milestones not reached are absent. first_reward: first material gathered or item crafted, online or offline. first_recipe: first crafted item. first_equip: first item put on a hero. first_class: first class confirmed. first_send: first explicit send. first_synergy_send: first explicit send with any equipped item. first_expedition_start: first send of any kind. first_result: first win or defeat (retreats excluded). first_win: first cleared floor. first_automation: first automatic send from "repeat" or "advance". first_specialization_seen: specialization picker first shown on the Heroes tab. first_specialization_unlocked_seen: picker first shown with a choice available. first_specialization: first confirmed specialization',
+        events: `expedition_start and expedition_result in order, with every clock at that instant; up to ${MAX_EVENTS}, later ones counted in eventsDropped. gameMs is expedition game time at 1x (x20 does not change it); fast tells whether x20 was on at the send`,
+        personalData: 'none; no names, free text, network requests, device details or random identifiers are exported',
+      },
+    };
+  };
+  const reportText = () => JSON.stringify(report(), null, 2);
+  const button = document.querySelector('#telemetry-export');
+  const viewButton = document.querySelector('#telemetry-view');
+  const labels = () => {
+    if (button) button.textContent = tr('Exportar telemetria JSON', 'Export telemetry JSON');
+    if (viewButton) viewButton.textContent = tr(null, 'Playtest log');
+  };
+  labels();
+  if (button) {
     button.hidden = false;
     button.addEventListener('click', event => {
       if (!event.isTrusted) return;
-      flush();
-      const current = {
-        chronologicalMs: Math.max(0, now() - session.startedAt),
-        openMs: session.openMs, interactionMs: session.interactionMs,
-        offlineElapsedMs: session.offlineElapsedMs || 0, offlineAppliedMs: session.offlineAppliedMs || 0, suspendedMs: session.suspendedMs,
-        decisions: session.decisions, decisionTypes: session.decisionTypes,
-        maxDecisionGapMs: Math.max(session.maxDecisionGapMs, session.gapMs),
-        firstSendMs: session.firstSendMs, firstRecipeMs: session.firstRecipeMs,
-        firstSpecializationMs: session.firstSpecializationMs,
-      };
-      const exported = {
-        schema: 'veios-playtest-telemetry-v1',
-        definitions: {
-          chronologicalMs: 'wall-clock duration since this playtest report started, including hidden and offline periods',
-          openMs: 'foreground visible time; includes foreground timer suspensions, which are also reported separately',
-          interactionMs: 'foreground focused time in the 60 seconds after a trusted pointer or keyboard input; pointer inspections count as activity but not as decisions',
-          offlineElapsedMs: 'wall-clock time since the last save when the game resumed',
-          offlineAppliedMs: 'offline simulation time actually applied to resources and expeditions; capped at 8 hours per catch-up and never multiplied by the visible x20 setting',
-          suspendedMs: 'foreground time beyond the first 5 seconds of a delayed timer interval; excluded from decision-gap time',
-          decisions: 'accepted explicit expedition sends/retreats, completion-order changes, profession start/stop, confirmed class/specialization, changed floor, equipment, successful enchant, inventory reorder, and accepted party preset changes; previews, unchanged selections, repeated-floor selections and automatic sends excluded',
-          maxDecisionGapMs: 'longest visible foreground interval without an accepted decision; includes time before the first decision and up to export/hide; excludes hidden, offline and suspended time',
-          firstSendMs: 'elapsed wall-clock time from report start to first accepted expedition send',
-          firstRecipeMs: 'elapsed wall-clock time to first completed crafted recipe; gathering alone does not count',
-          firstSpecializationMs: 'elapsed wall-clock time to first confirmed specialization choice',
-          personalData: 'none; no names, free text, network requests, device details or random identifiers are exported',
-        },
-        session: current,
-      };
-      const url = URL.createObjectURL(new Blob([JSON.stringify(exported, null, 2)], { type: 'application/json' }));
+      const url = URL.createObjectURL(new Blob([reportText()], { type: 'application/json' }));
       const link = document.createElement('a');
-      link.href = url; link.download = 'veios-playtest-telemetry.json'; link.click(); URL.revokeObjectURL(url);
+      link.href = url; link.download = `veios-playtest-${mode}.json`; link.click(); URL.revokeObjectURL(url);
     });
   }
-  window.playtestTelemetry = { milestone, offlineApplied, decision, reset };
+  // Tester log viewer: read-only JSON plus a copy button, so a report can be pasted into a chat or issue.
+  let dialog = null;
+  const copyText = async (text, area) => {
+    try { await navigator.clipboard.writeText(text); return true; }
+    catch {
+      try { area.select(); return document.execCommand('copy'); } catch { return false; }
+    }
+  };
+  const openLog = () => {
+    if (!dialog) {
+      dialog = document.createElement('dialog');
+      dialog.className = 'telemetry-log';
+      const heading = document.createElement('h2');
+      const note = document.createElement('p');
+      const area = document.createElement('textarea');
+      area.readOnly = true; area.rows = 16; area.spellcheck = false;
+      const actions = document.createElement('div');
+      actions.className = 'acts';
+      const copy = document.createElement('button');
+      copy.type = 'button'; copy.className = 'btn';
+      const close = document.createElement('button');
+      close.type = 'button'; close.className = 'btn ghost';
+      const status = document.createElement('small');
+      status.setAttribute('role', 'status');
+      actions.append(status, copy, close);
+      dialog.append(heading, note, area, actions);
+      document.body.append(dialog);
+      dialog.parts = { heading, note, area, copy, close, status };
+      copy.addEventListener('click', async () => {
+        status.textContent = await copyText(area.value, area) ? tr(null, 'Copied.') : tr(null, 'Copy failed. Select the text and copy it by hand.');
+      });
+      close.addEventListener('click', () => dialog.close());
+    }
+    const { heading, note, area, copy, close, status } = dialog.parts;
+    heading.textContent = tr(null, 'Playtest log');
+    note.textContent = tr(null, 'Stored only in this browser. Nothing is sent anywhere. Copy it and paste it where the facilitator asks.');
+    copy.textContent = tr(null, 'Copy');
+    close.textContent = tr(null, 'Close');
+    status.textContent = '';
+    area.value = reportText();
+    if (typeof dialog.showModal === 'function') dialog.showModal(); else dialog.setAttribute('open', '');
+    area.scrollTop = 0;
+  };
+  closeLog = () => { if (dialog?.open) dialog.close(); };
+  if (viewButton) {
+    viewButton.hidden = false;
+    viewButton.addEventListener('click', event => { if (event.isTrusted) openLog(); });
+  }
+  window.playtestTelemetry = { milestone, event, expeditionStart, expeditionResult, offlineApplied, decision, reset, report };
   persist();
 })();
 </script>
@@ -2323,7 +2435,8 @@ const add=(o,k,n)=>{o[k]=(o[k]||0)+n};
 const has=o=>Object.entries(o).every(([k,q])=>(S.mat[k]||0)>=q);
 const newH=i=>({id:i,n:HN[i],xp:0,cls:'recruta',cx:{},eq:{arma:null,armadura:null}});
 const fresh=()=>({xp:{min:0,frg:0,wc:0,arc:0,ext:0,enc:0,runa:0},mat:{},gear:[],uid:1,act:null,prog:0,heroes:[newH(0),newH(1)],attempts:{},best:0,runs:0,dg:null,cl:{},then:'voltar',fast:false,sel:null,seen:{},last:Date.now(),tab:'vila',sk:'min',lastRun:null});
-function demo(){const s=fresh();s.xp={min:xpAt(8)+20,frg:xpAt(6)+10,wc:xpAt(7),arc:xpAt(4)+5,ext:xpAt(5),enc:xpAt(4),runa:0};s.mat={cobre:24,pinho:18,quartzo:10};
+// The new-game playtest measures from zero, so its first save is empty instead of the showcase.
+function demo(){if(newGamePlaytest)return fresh();const s=fresh();s.xp={min:xpAt(8)+20,frg:xpAt(6)+10,wc:xpAt(7),arc:xpAt(4)+5,ext:xpAt(5),enc:xpAt(4),runa:0};s.mat={cobre:24,pinho:18,quartzo:10};
   s.gear=[{u:1,b:'espada',t:1},{u:2,b:'placas',t:1},{u:3,b:'arco',t:1},{u:4,b:'cajado',t:1}];s.uid=5;
   Object.assign(s.heroes[0],{xp:xpAt(3)+10,cls:'guerreiro',cx:{guerreiro:xpAt(2)},eq:{arma:1,armadura:2}});
   Object.assign(s.heroes[1],{xp:xpAt(2)+10});
@@ -2363,8 +2476,8 @@ function cur(){if(!S.act)return null;const[k,id]=S.act.split(':');if(k==='g'){co
 function T(){const a=cur();return a?2400*(1-Math.min(.4,(L(a.sk)-a.lvl)*.015)):2400}
 function gainSk(sk,x){const b=L(sk);S.xp[sk]+=x;if(L(sk)>b&&!quiet)toast(SK[sk] + tr(' subiu para o nível ', ' reached level ') + L(sk))}
 function act(){const a=cur();if(!a)return false;
-  if(a.k==='g'){if(lockG(a.id))return false;add(S.mat,a.id,1);gainSk(a.sk,a.xp);if(!quiet && a.sk==='min') harvest={id:a.id,time:Date.now(),count:1,xp:a.xp};return true}
-  if(L(a.sk)<a.lvl||!has(a.in))return false;for(const[k,q]of Object.entries(a.in))S.mat[k]-=q;S.gear.push({u:S.uid++,b:a.b,t:a.t});window.playtestTelemetry?.milestone('first_recipe');gainSk(a.sk,a.xp);heroDirty=true;return true}
+  if(a.k==='g'){if(lockG(a.id))return false;add(S.mat,a.id,1);window.playtestTelemetry?.milestone('first_reward',{source:'gather',offline:quiet});gainSk(a.sk,a.xp);if(!quiet && a.sk==='min') harvest={id:a.id,time:Date.now(),count:1,xp:a.xp};return true}
+  if(L(a.sk)<a.lvl||!has(a.in))return false;for(const[k,q]of Object.entries(a.in))S.mat[k]-=q;S.gear.push({u:S.uid++,b:a.b,t:a.t});window.playtestTelemetry?.milestone('first_reward',{source:'craft',offline:quiet});window.playtestTelemetry?.milestone('first_recipe',{offline:quiet});gainSk(a.sk,a.xp);heroDirty=true;return true}
 function step(dt){if(!S.act)return 0;let n=0;S.prog+=dt;while(S.act&&S.prog>=T()){S.prog-=T();if(act())n++;else{S.act=null;S.prog=0;if(!quiet)toast(tr('Faltam materiais: ofício parado', 'Out of materials. Crafting stopped.'))}}return n}
 
 /* masmorra */
@@ -2397,6 +2510,8 @@ function send(id, floor, explicit = true) {
   S.dg.startOdds = preview.chance;
   if (explicit) { window.playtestTelemetry?.milestone('first_send'); window.playtestTelemetry?.decision('expedition_send'); }
   S.sel = { d: id, f: floor };
+  window.playtestTelemetry?.expeditionStart({ dungeon: id, floor, explicit, then: S.then, fast: !!S.fast, offline: quiet,
+    heroes: roster.length, equipped: roster.some(hero => hero.eq?.arma != null || hero.eq?.armadura != null) });
   if (!quiet) save();
 }
 
@@ -2410,6 +2525,7 @@ function stepRun(elapsed) {
   }
 }
 function finish(ok,abort){const R=S.dg,D=dun(R.d),bank={};if(abort)closeWaveReport(R,false);
+  window.playtestTelemetry?.expeditionResult({dungeon:R.d,floor:R.f,outcome:abort?'retreat':ok?'win':'defeat',gameMs:R.t,wave:R.w,offline:quiet});
   if (ok && !abort) add(R.bag, ENCHANTMENTS[D.id].reagent, 1);
   for(const[k,q]of Object.entries(R.bag)){const v=ok?q:Math.floor(q/2);if(v>0){add(S.mat,k,v);bank[k]=v;S.seen[k]=1}}
   if(ok&&R.f>cleared(R.d)){S.cl[R.d]=R.f;if(!quiet)toast(`${D.n} · ${tr('Andar','Floor')} ${R.f} ${tr('concluído','cleared')}!`)}
@@ -2570,6 +2686,8 @@ function specializationPicker(hero, lockedRun) {
   const options = [...SPECIALIZATIONS.values()].filter(option => option.baseClassId === hero.cls);
   if (!options.length) return '';
   const unlocked = options.some(option => specializationUnlocked(option.unlockKey));
+  window.playtestTelemetry?.milestone('first_specialization_seen', { unlocked });
+  if (unlocked) window.playtestTelemetry?.milestone('first_specialization_unlocked_seen');
   const selected = pendingSpecialization?.heroId === hero.id ? pendingSpecialization.id : (hero.specializationId || '');
   const blocked = lockedRun ? tr('Indisponível durante uma expedição.','Unavailable during an expedition.') : !unlocked ? tr('Desbloqueia ao concluir o andar 3.','Unlocks after clearing floor 3.') : '';
   const active = options.find(option => option.id === selected);
@@ -2838,6 +2956,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
       const current=gear(hero.eq[slot]);
       if(!current||equipmentVariantKey(current)!==equipmentVariantKey(chosen)){const replacement=S.gear.filter(g=>equipmentVariantKey(g)===equipmentVariantKey(chosen)&&BASES[g.b].cls.includes(hero.cls)&&(!owner(g.u)||owner(g.u)===hero)).sort((a,b)=>a.u-b.u)[0];if(!replacement)return;hero.eq[slot]=replacement.u;}}
     if (hero.eq[slot] !== previousEquipment) window.playtestTelemetry?.decision('equipment_change');
+    if (hero.eq[slot] != null && hero.eq[slot] !== previousEquipment) window.playtestTelemetry?.milestone('first_equip',{slot});
     closeEquipmentMenu();equipmentMenuFocus=null;save();render();$(`[data-eq-open][data-h="${hero.id}"][data-eq-open="${slot}"]`)?.focus?.();return}
   if(d.runes){S.tab='oficios';S.sk='runa';render();return}
   if(d.enchant){if(enchantWeapon(Number(d.weapon),d.enchant)){window.playtestTelemetry?.decision('successful_enchant');render()}return}
@@ -2889,6 +3008,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
     if(equipmentMenu?.heroId===hero.id){closeEquipmentMenu();equipmentMenuFocus=null}
     hero.cls = d.cls;
     window.playtestTelemetry?.decision('class_confirm');
+    window.playtestTelemetry?.milestone('first_class', { cls: d.cls });
     if (SPECIALIZATIONS.get(hero.specializationId)?.baseClassId !== hero.cls) delete hero.specializationId;
     for (const slot of ['arma','armadura']) {
       const item = gear(hero.eq[slot]);
