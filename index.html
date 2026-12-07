@@ -499,6 +499,9 @@ details summary{cursor:pointer;color:var(--mute);font-size:14px}
 .preset-bar-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .preset-bar-head small, .preset-raid-note { color: var(--mute); font-size: 12px; }
 .preset-chip:focus-visible, .preset-hero:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.save-transfer{margin-top:12px;display:grid;gap:8px}
+.save-transfer p{margin:0;color:var(--mute);font-size:13px}
+.save-transfer textarea{width:100%;box-sizing:border-box;font:12px/1.4 ui-monospace,monospace;word-break:break-all;resize:vertical}
 
 /* Village hub (prototype for issue #63) */
 .village { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
@@ -549,7 +552,13 @@ details summary{cursor:pointer;color:var(--mute);font-size:14px}
   </div>
   <div class="navigation"><nav class="tabs" id="tabs"></nav><select id="language" aria-label="Idioma / Language"><option value="pt-BR">Português</option><option value="en">English</option></select></div>
   <main id="view"></main>
-  <footer><span id="save-note"></span><span class="acts"><label class="then"><input type="checkbox" id="fast"><span id="speed-label"></span></label><button class="btn ghost" id="reset">Novo jogo</button><button class="btn ghost" id="telemetry-export" data-telemetry-export hidden>Exportar telemetria / Export telemetry</button></span></footer>
+  <footer><span id="save-note"></span><span class="acts"><label class="then"><input type="checkbox" id="fast"><span id="speed-label"></span></label><button class="btn ghost" id="save-export"></button><button class="btn ghost" id="save-import"></button><button class="btn ghost" id="reset">Novo jogo</button><button class="btn ghost" id="telemetry-export" data-telemetry-export hidden>Exportar telemetria / Export telemetry</button></span></footer>
+  <section id="save-transfer" class="save-transfer" hidden>
+    <p id="save-transfer-hint"></p>
+    <textarea id="save-code" rows="4" spellcheck="false" autocomplete="off"></textarea>
+    <input type="file" id="save-file" accept=".txt,text/plain" hidden>
+    <div class="acts"><button class="btn" id="save-copy"></button><button class="btn" id="save-download"></button><button class="btn" id="save-pick"></button><button class="btn" id="save-apply"></button><button class="btn ghost" id="save-close"></button></div>
+  </section>
 </div>
 <div id="toast"></div>
 
@@ -1932,6 +1941,282 @@ function vPresetsPanel(lockedRun) {
   persist();
 })();
 </script>
+<script>// Save integrity: schema versioning, migrations, backups and single-writer protection.
+//
+// Two versions are tracked separately:
+// - SAVE_SCHEMA_VERSION changes when the persisted shape changes. Every bump needs a
+//   migration in MIGRATIONS and a fixture in tests/fixtures/saves/.
+// - RULES_VERSION changes when rules or content change how a run plays out (balance,
+//   enemy tables, rewards). It is stamped on the save and on each expedition at departure,
+//   so a run in progress keeps the rules it started with across an update.
+(function (root) {
+  const SAVE_SCHEMA_VERSION = 1;
+  const RULES_VERSION = 1;
+
+  // Rules a pre-versioning expedition ran under. Each value matches what the engine already
+  // assumed for a missing field, so stamping it changes nothing for that run; it only stops a
+  // future default from silently applying to it.
+  const LEGACY_RUN_RULES = Object.freeze({
+    pacing: 'continuous',
+    specializationProfile: 'legacy-specialization-v0',
+    combatProfile: 'legacy-combat-v0',
+    rulesVersion: 0
+  });
+
+  let sessionCounter = 0;
+  const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
+  const finiteOr = (value, fallback) => Number.isFinite(Number(value)) ? Number(value) : fallback;
+
+  function pinRunRules(run) {
+    if (!isObject(run)) return run;
+    for (const [key, value] of Object.entries(LEGACY_RUN_RULES)) if (run[key] == null) run[key] = value;
+    if (!run.waveCount) run.waveCount = run.pacing === 'checkpoint-v2' ? 8 : 4;
+    return run;
+  }
+
+  // Each entry upgrades a save from version `index` to `index + 1`. Migrations must be pure
+  // functions of the save (plus ctx helpers) and must not drop unknown fields.
+  const MIGRATIONS = [
+    // 0 -> 1: saves written before versioning existed.
+    (save, ctx) => {
+      save.attempts = isObject(save.attempts) ? save.attempts : {};
+      if (isObject(save.xp)) save.xp.runa ??= 0;
+      delete save.tactic;
+      if (isObject(save.dg)) {
+        pinRunRules(save.dg);
+        if (save.dg.seed == null && ctx.initialSeed) save.dg.seed = ctx.initialSeed(save.dg.d, save.dg.f);
+      }
+      return save;
+    }
+  ];
+
+  function validate(save) {
+    if (!isObject(save)) throw new Error('Save is not an object');
+    if (!Array.isArray(save.heroes) || !save.heroes.length) throw new Error('Save has no heroes');
+    if (!isObject(save.xp) || !isObject(save.mat) || !Array.isArray(save.gear)) throw new Error('Save is missing core fields');
+    const heroIds = new Set();
+    for (const hero of save.heroes) {
+      if (!isObject(hero) || !Number.isInteger(hero.id) || heroIds.has(hero.id)) throw new Error('Save has an invalid hero ID');
+      heroIds.add(hero.id);
+    }
+    const gearIds = new Set();
+    for (const item of save.gear) {
+      if (!isObject(item) || !Number.isInteger(item.u) || gearIds.has(item.u)) throw new Error('Save has an invalid item ID');
+      gearIds.add(item.u);
+    }
+    return save;
+  }
+
+  // Fills fields added after a save was written and repairs counters that must stay ahead of
+  // stored IDs, so new items never reuse an existing ID.
+  function normalize(save, defaults) {
+    for (const [key, value] of Object.entries(defaults)) if (!(key in save)) save[key] = value;
+    for (const [key, value] of Object.entries(defaults.xp || {})) save.xp[key] = finiteOr(save.xp[key], value);
+    const maxGearId = save.gear.reduce((max, item) => Math.max(max, item.u), 0);
+    save.uid = Math.max(finiteOr(save.uid, 1), maxGearId + 1);
+    save.last = finiteOr(save.last, defaults.last);
+    save.clockHigh = Math.max(finiteOr(save.clockHigh, 0), save.last);
+    if (isObject(save.dg)) pinRunRules(save.dg);
+    return save;
+  }
+
+  function migrate(input, ctx = {}) {
+    const save = JSON.parse(JSON.stringify(input));
+    const from = save.saveVersion == null ? 0 : save.saveVersion;
+    if (!Number.isInteger(from) || from < 0) throw new Error(`Invalid save version: ${save.saveVersion}`);
+    if (from > SAVE_SCHEMA_VERSION) {
+      const error = new Error(`Save version ${from} is newer than this build (${SAVE_SCHEMA_VERSION})`);
+      error.code = 'SAVE_TOO_NEW';
+      throw error;
+    }
+    for (let version = from; version < SAVE_SCHEMA_VERSION; version++) MIGRATIONS[version](save, ctx);
+    validate(save);
+    if (ctx.defaults) normalize(save, ctx.defaults());
+    save.saveVersion = SAVE_SCHEMA_VERSION;
+    save.rulesVersion ??= 0;
+    return { save, from };
+  }
+
+  // Offline time since the last save. Uses the highest wall-clock time ever seen, so moving the
+  // clock back and then forward again cannot replay the same interval.
+  function offlineElapsed(save, now) {
+    const since = Math.max(finiteOr(save.last, now), finiteOr(save.clockHigh, 0));
+    return Math.max(0, now - since);
+  }
+
+  function markClock(save, now) {
+    save.last = now;
+    save.clockHigh = Math.max(finiteOr(save.clockHigh, 0), now);
+  }
+
+  // Applies a mutation to the save as one unit: if it throws, the save is restored exactly.
+  function applyAtomically(getSave, setSave, mutate) {
+    const snapshot = JSON.stringify(getSave());
+    try {
+      return mutate();
+    } catch (error) {
+      setSave(JSON.parse(snapshot));
+      throw error;
+    }
+  }
+
+  function createStore({ storage, key, ctx = {}, onNotice = () => {} }) {
+    const backupKey = `${key}:backup`;
+    const writerKey = `${key}:writer`;
+    // Not Math.random: seeded simulations and tests rely on its exact call sequence.
+    const sessionId = root.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${(++sessionCounter).toString(36)}`;
+    let suspended = false;
+
+    const read = name => { try { return storage.getItem(name); } catch { return null; } };
+    const write = (name, value) => { try { storage.setItem(name, value); return true; } catch { return false; } };
+
+    function parse(raw) {
+      const value = JSON.parse(raw);
+      return migrate(value, ctx);
+    }
+
+    // Returns the migrated save, or null when no usable save exists.
+    function load() {
+      const raw = read(key);
+      if (raw == null) return null;
+      try {
+        const { save, from } = parse(raw);
+        if (from < SAVE_SCHEMA_VERSION) write(`${key}:pre-v${SAVE_SCHEMA_VERSION}`, raw);
+        write(backupKey, raw);
+        return save;
+      } catch (error) {
+        write(`${key}:${error.code === 'SAVE_TOO_NEW' ? 'too-new' : 'damaged'}`, raw);
+        const backup = read(backupKey);
+        if (backup != null && backup !== raw) {
+          try {
+            const { save } = parse(backup);
+            onNotice('restored-backup', error);
+            return save;
+          } catch {}
+        }
+        onNotice(error.code === 'SAVE_TOO_NEW' ? 'too-new' : 'damaged', error);
+        return null;
+      }
+    }
+
+    function claim() {
+      write(writerKey, sessionId);
+      suspended = false;
+    }
+
+    // Only the most recently opened copy of the game may write, so two tabs cannot overwrite
+    // each other or apply the same offline time twice.
+    function save(state) {
+      if (suspended) return false;
+      const writer = read(writerKey);
+      if (writer != null && writer !== sessionId) {
+        suspended = true;
+        onNotice('other-session');
+        return false;
+      }
+      state.saveVersion = SAVE_SCHEMA_VERSION;
+      state.rulesVersion = RULES_VERSION;
+      return write(key, JSON.stringify(state));
+    }
+
+    function onStorage(event) {
+      if (event?.key !== writerKey || event.newValue === sessionId || suspended) return;
+      suspended = true;
+      onNotice('other-session');
+    }
+
+    // Replaces the stored save with an imported one after keeping the current save aside.
+    function replace(current, incoming) {
+      if (suspended) return false;
+      if (current) write(`${key}:before-import`, JSON.stringify(current));
+      return save(incoming);
+    }
+
+    return { load, save, replace, claim, onStorage, notify: onNotice, get suspended() { return suspended; }, sessionId, backupKey, writerKey };
+  }
+
+  // Export format: VEC<schema>.<base64url UTF-8 JSON>.<crc32 hex>. The checksum catches
+  // truncated or mistyped copies; it is not a security measure.
+  const EXPORT_PREFIX = 'VEC';
+  const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  // Pure-JS helpers so the format works the same in browsers, WebViews and Node VMs.
+  const utf8Bytes = text => {
+    const binary = unescape(encodeURIComponent(text));
+    return Array.from(binary, char => char.charCodeAt(0));
+  };
+  const utf8Text = bytes => {
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.slice(i, i + 8192));
+    return decodeURIComponent(escape(binary));
+  };
+  function toBase64Url(bytes) {
+    let out = '';
+    for (let i = 0; i < bytes.length; i += 3) {
+      const n = (bytes[i] << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
+      out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63];
+      if (i + 1 < bytes.length) out += B64[(n >> 6) & 63];
+      if (i + 2 < bytes.length) out += B64[n & 63];
+    }
+    return out;
+  }
+  function fromBase64Url(text) {
+    if (!/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1) throw new Error('Invalid characters in save code');
+    const bytes = [];
+    for (let i = 0; i < text.length; i += 4) {
+      const chunk = text.slice(i, i + 4);
+      let n = 0;
+      for (let j = 0; j < 4; j++) n = (n << 6) | (j < chunk.length ? B64.indexOf(chunk[j]) : 0);
+      bytes.push((n >> 16) & 255);
+      if (chunk.length > 2) bytes.push((n >> 8) & 255);
+      if (chunk.length > 3) bytes.push(n & 255);
+    }
+    return bytes;
+  }
+  let crcTable;
+  function crc32(text) {
+    crcTable ??= Array.from({ length: 256 }, (_, n) => {
+      for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
+      return n >>> 0;
+    });
+    let crc = 0xffffffff;
+    for (let i = 0; i < text.length; i++) crc = crcTable[(crc ^ text.charCodeAt(i)) & 255] ^ (crc >>> 8);
+    return ((crc ^ 0xffffffff) >>> 0).toString(16).padStart(8, '0');
+  }
+
+  function encodeExport(save, { key = null, now = Date.now() } = {}) {
+    validate(save);
+    const payload = { format: 'veios-save', saveVersion: SAVE_SCHEMA_VERSION, rulesVersion: RULES_VERSION,
+      key, exportedAt: now, save: { ...save, saveVersion: SAVE_SCHEMA_VERSION, rulesVersion: save.rulesVersion ?? RULES_VERSION } };
+    const body = toBase64Url(utf8Bytes(JSON.stringify(payload)));
+    return `${EXPORT_PREFIX}${SAVE_SCHEMA_VERSION}.${body}.${crc32(body)}`;
+  }
+
+  // Validates and migrates an exported code. Throws with `code` set so the UI can explain why.
+  function decodeExport(text, ctx = {}) {
+    const fail = (code, message) => { const error = new Error(message); error.code = code; throw error; };
+    const match = String(text ?? '').replace(/\s+/g, '').match(/^VEC(\d+)\.([A-Za-z0-9_-]+)\.([0-9a-f]{8})$/);
+    if (!match) fail('IMPORT_FORMAT', 'Not a save code');
+    const [, , body, checksum] = match;
+    if (crc32(body) !== checksum) fail('IMPORT_CHECKSUM', 'Save code checksum does not match');
+    let payload;
+    try { payload = JSON.parse(utf8Text(fromBase64Url(body))); } catch { fail('IMPORT_FORMAT', 'Save code is unreadable'); }
+    if (!isObject(payload) || payload.format !== 'veios-save' || !isObject(payload.save)) fail('IMPORT_FORMAT', 'Not a save code');
+    try {
+      const { save } = migrate(payload.save, ctx);
+      return { save, meta: { key: payload.key, exportedAt: payload.exportedAt, saveVersion: payload.saveVersion, rulesVersion: payload.rulesVersion } };
+    } catch (error) {
+      fail(error.code === 'SAVE_TOO_NEW' ? 'IMPORT_TOO_NEW' : 'IMPORT_INVALID', error.message);
+    }
+  }
+
+  const api = {
+    SAVE_SCHEMA_VERSION, RULES_VERSION, LEGACY_RUN_RULES, MIGRATIONS,
+    migrate, validate, normalize, encodeExport, decodeExport, crc32, pinRunRules, offlineElapsed, markClock, applyAtomically, createStore
+  };
+  root.SaveSystem = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(globalThis);
+</script>
 <script>const $=s=>document.querySelector(s);
 const SK={min:tr('Mineração', 'Mining'),frg:tr('Forja', 'Smithing'),wc:tr('Corte', 'Woodcutting'),arc:tr('Arcoaria', 'Fletching'),ext:tr('Extração', 'Crystal mining'),enc:tr('Artesanato Arcano', 'Arcane Crafting'),runa:tr('Encantamento','Enchanting')};
 const SKC={min:'min',frg:'min',wc:'wc',arc:'wc',ext:'ext',enc:'ext',runa:'ext'};
@@ -2107,6 +2392,7 @@ function send(id, floor, explicit = true) {
   const preview = floorPreview(dungeon, floor);
   const seed = chooseRoute(preview);
   S.dg = makeExpedition(dungeon, floor, roster.map(hero => ({...hero, cx:{...hero.cx}, eq:{...hero.eq}})), seed);
+  S.dg.rulesVersion = SaveSystem.RULES_VERSION;
   startWave(S.dg, dungeon, true);
   S.dg.startOdds = preview.chance;
   if (explicit) { window.playtestTelemetry?.milestone('first_send'); window.playtestTelemetry?.decision('expedition_send'); }
@@ -2496,17 +2782,53 @@ function vMasmorra(){
 function render(){renderTop();activityCards();$('#view').innerHTML=S.tab==='vila'?vVila():S.tab==='oficios'?vOficios():S.tab==='inventario'&&typeof vInventario==='function'?vInventario():S.tab==='herois'?vHerois():vMasmorra();heroDirty=false;
   if(equipmentMenu&&equipmentMenuFocus){const f=equipmentMenuFocus,selector=f.kind==='select'?`[data-eq-select="${f.value}"]`:f.kind==='remove'?`[data-eq-remove]`:`[data-eq-cancel="${f.value}"]`;$(selector)?.focus?.()}}
 
-function save(){S.last=Date.now();try{localStorage.setItem(saveKey,JSON.stringify(S))}catch(e){}}
-function load(){try{const v=JSON.parse(localStorage.getItem(saveKey));return v&&v.heroes?v:null}catch(e){return null}}
+const saveStore=SaveSystem.createStore({storage:localStorage,key:saveKey,
+  ctx:{defaults:fresh,initialSeed:(d,f)=>initialSeed(dun(d),f,0)},
+  onNotice:kind=>setTimeout(()=>toast(saveNoticeText(kind)),300)});
+const SAVE_NOTICES={
+  'restored-backup':'The save could not be read. Restored the backup from the last session.',
+  'too-new':'This save comes from a newer version. It was kept aside and a new game started.',
+  damaged:'The save could not be read. It was kept aside and a new game started.',
+  'offline-failed':'Time away could not be applied. Your progress was kept as it was.',
+  'other-session':'The game is open in another tab. Reload this tab to keep playing here.'};
+// `english()` keeps PT-BR readable until tr() falls back to English for untranslated text.
+const english=text=>tr(null,text)??text;
+function saveNoticeText(kind){return english(SAVE_NOTICES[kind]||SAVE_NOTICES.damaged)}
+const saveContext={defaults:fresh,initialSeed:(d,f)=>initialSeed(dun(d),f,0)};
+const IMPORT_ERRORS={
+  IMPORT_FORMAT:'This is not a save code. Paste the whole code, starting with VEC.',
+  IMPORT_CHECKSUM:'The code is incomplete or was changed. Copy it again from the export.',
+  IMPORT_TOO_NEW:'This code comes from a newer version of the game. Update before importing it.',
+  IMPORT_INVALID:'This save code is damaged and cannot be opened.'};
+function exportSaveCode(){save();return SaveSystem.encodeExport(S,{key:saveKey,now:Date.now()})}
+// Decodes and migrates first, keeps the current save aside, and swaps only after the write
+// succeeds, so a failed import leaves the game untouched. Expeditions in progress keep their
+// pinned rules; time away starts counting from the import, not from the export.
+function importSaveCode(text){
+  let incoming;
+  try{incoming=SaveSystem.decodeExport(text,saveContext).save}
+  catch(error){return{ok:false,message:english(IMPORT_ERRORS[error.code]||IMPORT_ERRORS.IMPORT_INVALID)}}
+  const now=Date.now();incoming.last=now;incoming.clockHigh=Math.max(now,S.clockHigh||0);
+  if(!saveStore.replace(S,incoming))return{ok:false,message:english('The save could not be stored. Your current game is unchanged.')}
+  S=incoming;harvest=null;selectedWeapon=null;pendingSpecialization=null;equipmentMenu=null;
+  syncHeroes();return{ok:true}
+}
+function save(){SaveSystem.markClock(S,Date.now());return saveStore.save(S)}
+function load(){return saveStore.load()}
 function catchUp(now){
-  const then=Number(S.last)||now,el=Math.max(0,now-then);S.last=now;
+  const el=SaveSystem.offlineElapsed(S,now);SaveSystem.markClock(S,now);
   if(el===0)return;
-  const m0={...S.mat},b0=S.best,off=Math.min(el,8*3600e3);window.playtestTelemetry?.offlineApplied(el,off);quiet=true;step(off);if(S.dg)stepRun(off);quiet=false;
+  const m0={...S.mat},b0=S.best,off=Math.min(el,8*3600e3);
+  try{SaveSystem.applyAtomically(()=>S,v=>{S=v},()=>{quiet=true;step(off);if(S.dg)stepRun(off)})}
+  catch(e){console.error(e);saveStore.notify('offline-failed');return}
+  finally{quiet=false}
+  window.playtestTelemetry?.offlineApplied(el,off);
   const g=Object.keys(S.mat).filter(k=>(S.mat[k]||0)!==(m0[k]||0)).map(k=>{const x=(S.mat[k]||0)-(m0[k]||0);return(x>0?'+':'')+x+' '+nm(k)});
   if(S.best>b0)g.unshift(`${S.best-b0} ${tr("andar(es) concluído(s)","floor(s) cleared")}`);
   if(el>5000&&g.length)setTimeout(()=>toast(`${tr("Tempo fora","Time away")} · ${Math.round(off/60000)} min · ${g.join(', ')}`),300);
 }
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.disabled)return;const d=b.dataset;
+  if(saveStore.suspended){toast(saveNoticeText('other-session'));return}
   if(d.eqOpen){equipmentMenu={heroId:Number(d.h),slot:d.eqOpen};equipmentMenuFocus=null;if(!equipmentHistoryOpen){history.pushState({...history.state,equipmentBag:true},'');equipmentHistoryOpen=true}render();($(`[data-eq-select][data-h="${d.h}"]`)||$(`[data-eq-cancel="${d.h}"]`))?.focus?.();return}
   if(d.eqCancel){const id=Number(d.eqCancel),slot=equipmentMenu?.slot;closeEquipmentMenu();equipmentMenuFocus=null;render();$(`[data-eq-open][data-h="${id}"][data-eq-open="${slot}"]`)?.focus?.();return}
   if(d.eqRemove||d.eqSelect){const hero=S.heroes.find(x=>x.id===Number(d.h)),slot=d.slot;if(!hero||S.dg||!['arma','armadura'].includes(slot))return;
@@ -2592,6 +2914,42 @@ document.addEventListener('dragstart',e=>{const card=e.target.closest?.('[data-i
 document.addEventListener('dragend',e=>{const card=e.target.closest?.('[data-inv-drag]');card?.classList.remove('dragging');if(typeof invDragKey!=='undefined')invDragKey=null});
 document.addEventListener('dragover',e=>{if(typeof invDragKey!=='undefined'&&invDragKey&&e.target.closest?.('[data-inv-drag]'))e.preventDefault()});
 document.addEventListener('drop',e=>{const card=e.target.closest?.('[data-inv-drag]');if(!card||typeof invMoveTo!=='function'||!invDragKey)return;e.preventDefault();const toKey=card.dataset.invDrag;const fromKey=invDragKey;invDragKey=null;if(invMoveTo(S.invTab,fromKey,toKey))render()});
+function setupSaveTransfer(){
+  const panel=$('#save-transfer'),code=$('#save-code'),apply=$('#save-apply'),file=$('#save-file');
+  $('#save-export').textContent=english('Export save');
+  $('#save-import').textContent=english('Import save');
+  $('#save-copy').textContent=english('Copy');
+  $('#save-download').textContent=english('Download file');
+  $('#save-pick').textContent=english('Open file');
+  $('#save-close').textContent=english('Close');
+  let armed=null;
+  const disarm=()=>{clearTimeout(armed);armed=null;apply.textContent=english('Import');};
+  const open=mode=>{panel.hidden=false;panel.dataset.mode=mode;disarm();
+    const exporting=mode==='export';code.readOnly=exporting;code.value=exporting?exportSaveCode():'';
+    $('#save-transfer-hint').textContent=english(exporting?'Send this code or file to restore this game elsewhere. It includes any expedition in progress.'
+      :'Paste a save code or open a save file. Your current game is kept as a backup in this browser.');
+    for(const id of ['#save-copy','#save-download'])$(id).hidden=!exporting;
+    for(const id of ['#save-pick','#save-apply'])$(id).hidden=exporting;
+    code.focus?.();if(exporting)code.select?.()};
+  $('#save-export').addEventListener('click',()=>{if(saveStore.suspended)return toast(saveNoticeText('other-session'));open('export')});
+  $('#save-import').addEventListener('click',()=>{if(saveStore.suspended)return toast(saveNoticeText('other-session'));open('import')});
+  $('#save-close').addEventListener('click',()=>{panel.hidden=true;disarm()});
+  $('#save-copy').addEventListener('click',()=>{const done=()=>toast(english('Save code copied.'));
+    const fallback=()=>{code.select?.();toast(english('Select the code and copy it.'))};
+    navigator.clipboard?.writeText?navigator.clipboard.writeText(code.value).then(done,fallback):fallback()});
+  $('#save-download').addEventListener('click',()=>{const stamp=new Date(Date.now()).toISOString().slice(0,16).replace(/[-:T]/g,'');
+    const url=URL.createObjectURL(new Blob([code.value+'\n'],{type:'text/plain'}));const link=document.createElement('a');
+    link.href=url;link.download=`veios-save-${stamp}.txt`;link.click();URL.revokeObjectURL(url)});
+  $('#save-pick').addEventListener('click',()=>file.click());
+  file.addEventListener('change',()=>{const chosen=file.files?.[0];if(!chosen)return;const reader=new FileReader();
+    reader.onload=()=>{code.value=String(reader.result||'');disarm()};reader.readAsText(chosen);file.value=''});
+  code.addEventListener('input',disarm);
+  apply.addEventListener('click',()=>{
+    if(!armed){apply.textContent=english('Replace current game?');armed=setTimeout(disarm,4000);return}
+    disarm();const result=importSaveCode(code.value);
+    if(!result.ok)return toast(result.message);
+    panel.hidden=true;code.value='';render();$('#fast').checked=!!S.fast;toast(english('Save imported.'))});
+}
 let resetTimer;
 $('#reset').addEventListener('click', e => {
   const button = e.target;
@@ -2615,21 +2973,19 @@ $('#reset').addEventListener('click', e => {
     tr('Jogo novo. Dois heróis sem classe esperam por você.', 'New game. Two recruits are waiting for their classes.'));
 });
 
-function start(d){S=d&&d.heroes&&d.cl?d:load()||(minePlaytest?mineCheckpoint():demo());
-  S.attempts ??= {};
-  S.xp.runa ??= 0;
-  delete S.tactic;
+function start(d){S=d&&d.heroes&&d.cl?SaveSystem.migrate(d,{defaults:fresh,initialSeed:(id,f)=>initialSeed(dun(id),f,0)}).save:load()||(minePlaytest?mineCheckpoint():demo());
+  saveStore.claim();
   if (minePlaytest && paceOne) S.fast = false;
-  if (S.dg && S.dg.seed == null) S.dg.seed = initialSeed(dun(S.dg.d), S.dg.f, 0);
   catchUp(Date.now());save();
   syncHeroes();render();$('#fast').checked=!!S.fast;
   let prev=Date.now(),cnt=0,paused=!!document.hidden;
-  const pause=()=>{if(paused)return;paused=true;S.last=Date.now();save()};
-  const resume=()=>{if(!paused)return;paused=false;const now=Date.now();catchUp(now);prev=now;save();render();$('#fast').checked=!!S.fast};
+  const pause=()=>{if(paused)return;paused=true;save()};
+  const resume=()=>{if(!paused||saveStore.suspended)return;paused=false;const now=Date.now();catchUp(now);prev=now;save();render();$('#fast').checked=!!S.fast};
   document.addEventListener('visibilitychange',()=>document.hidden?pause():resume());
   window.addEventListener('pagehide',pause);
+  window.addEventListener('storage',saveStore.onStorage);
   window.addEventListener('pageshow',()=>{if(!document.hidden)resume()});
-  setInterval(()=>{if(paused||document.hidden)return;const now=Date.now(),dt=Math.min(5000,Math.max(0,now-prev));prev=now;S.last=now;
+  setInterval(()=>{if(paused||document.hidden||saveStore.suspended)return;const now=Date.now(),dt=Math.min(5000,Math.max(0,now-prev));prev=now;SaveSystem.markClock(S,now);
     const previousAct=S.act,n=step(dt),had=S.dg,previousFight=had?.fight,previousWave=had?.w;let re=false;
     if(S.dg)stepRun(dt*(S.fast?20:1));
     if(had!==S.dg)re=true;
@@ -2646,6 +3002,7 @@ function start(d){S=d&&d.heroes&&d.cl?d:load()||(minePlaytest?mineCheckpoint():d
     if(++cnt%50===0)save()},100);
 }
 setupLanguage();
+setupSaveTransfer();
 start();
 </script>
 </body>
