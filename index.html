@@ -31,7 +31,7 @@ h1{font-size:clamp(32px,5vw,46px)}h2{font-size:22px}h3{font-size:17px;font-weigh
 .activity-info .pg { display:block; }
 .activity-scene { position:relative; flex:0 0 auto; width:112px; height:44px; overflow:hidden; border-radius:4px; background:#182426; image-rendering:pixelated; isolation:isolate; }
 .scene-strip { display:block; width:100%; height:100%; max-width:none; }
-.scene-strip.miner,.scene-strip.fire { width:400%; }
+.scene-strip.fire { width:400%; }
 .return-frame { display:block; flex:0 0 112px; width:112px; height:44px; overflow:hidden; }
 .return-vignette { display:block; width:448px; height:44px; max-width:none; image-rendering:pixelated; animation:return-cycle 1.6s steps(1,end) var(--return-delay,0ms) forwards; }
 .expedition-return { display:grid; gap:10px; margin-bottom:12px; }
@@ -41,7 +41,6 @@ h1{font-size:clamp(32px,5vw,46px)}h2{font-size:22px}h3{font-size:17px;font-weigh
 .scene-strip.profession.arcane { animation-duration:1.6s; }
 .scene-strip.profession.rune { width:100%; animation:none; }
 @keyframes profession-cycle { to { transform:translateX(-100%); } }
-.scene-strip.miner { transform:translateX(calc(-25% * var(--pick-frame,0))); }
 .scene-strip.fire { animation:camp-fire 1.1s steps(4,end) infinite; }
 @keyframes camp-fire { to { transform:translateX(-100%); } }
 .activity-scene .landscape { height:100%; object-fit:cover; }
@@ -61,7 +60,6 @@ h1{font-size:clamp(32px,5vw,46px)}h2{font-size:22px}h3{font-size:17px;font-weigh
 .battle .figures img:nth-child(2) { animation-delay:-.35s; }
 @keyframes advance-stance { 0%,45%,100% { transform:translate(0,0); } 62% { transform:translate(5px,-2px); } 78% { transform:translate(2px,0); } }
 .camp .camp-right { left:auto; right:2px; transform:scaleX(-1); }
-#harvest-cue { position:absolute; top:1px; right:1px; padding:0 3px; border-radius:2px; background:#17201bea; color:#ffe5a2; font:bold 10px/14px system-ui,sans-serif; }
 @media (max-width:600px) {
   .st { min-height:48px; }
   .activity-scene { width:94px; height:37px; }
@@ -69,7 +67,6 @@ h1{font-size:clamp(32px,5vw,46px)}h2{font-size:22px}h3{font-size:17px;font-weigh
 }
 @media (prefers-reduced-motion:reduce) {
   .scene-strip.fire,.scene-strip.profession,.battle .figures img { animation:none; }
-  .scene-strip.miner { transform:translateX(-50%); }
   .return-vignette { animation:none; transform:none; }
 }
 .weapon-choice { display:grid; gap:4px; font-weight:700; }
@@ -683,10 +680,9 @@ function enchantWorkshop() {
     <div class="rune-grid">${recipes}</div>`;
 }
 </script>
-<script>let harvest = null;
-let runeCueUntil = 0;
+<script>let runeCueUntil = 0;
 let runeCueSource = null;
-const activityStrip = {wc:'lenha',frg:'forja',arc:'arcoaria',ext:'extracao',enc:'arcano'};
+const activityStrip = {frg:'forja',arc:'arcoaria',enc:'arcano'};
 let returnTimeline = { key: null, startedAt: 0 };
 
 function statusArt(selector, key, draw) {
@@ -721,16 +717,14 @@ function activityPortrait(kind, unit) {
 function activityCards(updateParty = true) {
   const action = cur(), run = S.dg;
   const enchanting = runeCueUntil > Date.now();
-  const mining = action?.sk === 'min' && action.k === 'g';
   const craft = $('#craft-status');
   const visibleSkill = enchanting ? 'runa' : action?.sk;
   craft.className = 'st c-' + (visibleSkill ? SKC[visibleSkill] : 'tc');
   $('#craft-caption').textContent = enchanting
     ? ENCHANTMENTS[runeCueSource].rune + ' · ' + SK.runa
     : action ? action.n + ' · ' + SK[action.sk] + ' ' + L(action.sk) : tr('Nenhum ofício ativo','No profession active');
-  statusArt('#craft-scene', enchanting ? 'runa' : mining ? action.id : action?.sk || 'idle', () => {
+  statusArt('#craft-scene', enchanting ? 'runa' : action?.sk || 'idle', () => {
     if (enchanting) return sceneStrip('runa','profession');
-    if (mining) return sceneStrip(action.id,'miner') + '<span id="harvest-cue" hidden></span>';
     return action
       ? sceneStrip(activityStrip[action.sk], 'profession' + (action.sk === 'enc' ? ' arcane' : ''))
       : sceneStrip('bancada','');
@@ -765,15 +759,6 @@ function showRuneCue(source) {
 
 function runeCueRemaining() {
   return Math.max(0, runeCueUntil - Date.now());
-}
-
-function miningFrame(progress) {
-  const cue = $('#harvest-cue');
-  if (!cue || !S.act?.startsWith('g:') || MAT[S.act.slice(2)]?.[1] !== 'min') return;
-  $('#craft-scene').style.setProperty('--pick-frame', String(Math.min(3,Math.floor(progress*4))));
-  const show = harvest?.id === S.act.slice(2) && Date.now() - harvest.time < 850;
-  cue.hidden = !show;
-  if (show) cue.textContent = '+' + harvest.count + ' ' + MAT[harvest.id][0] + ' · +' + harvest.xp + ' XP';
 }
 </script>
 <script>// Forecasts and live expeditions fight the same encounter routes with the same clock.
@@ -1386,10 +1371,11 @@ function invCategory(key) {
 
 function invMeta(key) {
   if (key in MAT) {
-    const [name, sk, lv] = MAT[key];
-    return `${SK[sk]} · ${tr('Nível', 'Lv')} ${lv}`;
+    const groupName = {ore:tr(null,'Ore'),wood:tr(null,'Wood'),gem:tr(null,'Crystal')}[MAT[key].group];
+    const tier = {cobre:1,ferro:2,astralio:3,pinho:1,carvalho:2,ebano:3,quartzo:1,ametista:2,cristal:3}[key];
+    return `${groupName} · ${tr('Tier','Tier')} ${tier}`;
   }
-  if (key in RARE) return tr('Saque raro de chefe', 'Rare boss drop');
+  if (key in RARE) return tr(null, 'Kept for later');
   if (key in REAGENTS) {
     const src = Object.entries(ENCHANTMENTS).find(([, e]) => e.reagent === key)?.[0];
     return src ? `${tr('Reagente', 'Reagent')} · ${dun(src).n}` : tr('Reagente', 'Reagent');
@@ -1406,7 +1392,7 @@ function invAllEntries() {
       list.push({
         key: 'mat:' + k,
         cat: 'coleta',
-        name: MAT[k][0],
+        name: MAT[k].n,
         sub: invMeta(k),
         count: S.mat[k],
         tier: tierIdx,
@@ -1521,7 +1507,7 @@ function vInventario() {
   };
   const tabs = [
     ['todos', tr('Tudo', 'All')],
-    ['coleta', tr('Coleta', 'Materials')],
+    ['coleta', tr(null, 'Materials')],
     ['raros', tr('Raros & Runas', 'Rares & Reagents')],
     ['equip', tr('Equipamentos', 'Equipment')],
   ];
@@ -1977,12 +1963,12 @@ function vPresetsPanel(lockedRun) {
         offlineElapsedMs: 'wall-clock time since the last save when the game resumed',
         offlineAppliedMs: 'offline simulation time actually applied to resources and expeditions; capped at 8 hours per catch-up and never multiplied by the visible x20 setting',
         suspendedMs: 'foreground time beyond the first 5 seconds of a delayed timer interval; excluded from decision-gap time',
-        decisions: 'accepted explicit expedition sends/retreats, completion-order changes, profession start/stop, confirmed class/specialization, changed floor, equipment, successful enchant, inventory reorder, and accepted party preset changes; previews, unchanged selections, repeated-floor selections and automatic sends excluded',
+        decisions: 'accepted explicit expedition sends/retreats, completion-order changes, crafting start/stop, confirmed class/specialization, changed floor, equipment, successful enchant, inventory reorder, and accepted party preset changes; previews, unchanged selections, repeated-floor selections and automatic sends excluded',
         maxDecisionGapMs: 'longest visible foreground interval without an accepted decision; includes time before the first decision and up to export/hide; excludes hidden, offline and suspended time',
         firstSendMs: 'elapsed wall-clock time from report start to first accepted expedition send (same as milestones.first_send.chronologicalMs)',
-        firstRecipeMs: 'elapsed wall-clock time to first completed crafted recipe; gathering alone does not count',
+        firstRecipeMs: 'elapsed wall-clock time to first completed crafted recipe',
         firstSpecializationMs: 'elapsed wall-clock time to first confirmed specialization choice',
-        milestones: 'first occurrence of each milestone, start = report start; each entry carries every clock (chronologicalMs, openMs, interactionMs, offlineElapsedMs, offlineAppliedMs) at that instant. Milestones not reached are absent. first_reward: first material gathered or item crafted, online or offline. first_recipe: first crafted item. first_equip: first item put on a hero. first_class: first class confirmed. first_send: first explicit send. first_synergy_send: first explicit send with any equipped item. first_expedition_start: first send of any kind. first_result: first win or defeat (retreats excluded). first_win: first cleared floor. first_automation: first automatic send from "repeat" or "advance". first_specialization_seen: specialization picker first shown on the Heroes tab. first_specialization_unlocked_seen: picker first shown with a choice available. first_specialization: first confirmed specialization',
+        milestones: 'first occurrence of each milestone, start = report start; each entry carries every clock (chronologicalMs, openMs, interactionMs, offlineElapsedMs, offlineAppliedMs) at that instant. Milestones not reached are absent. first_reward: first crafted item; its detail contains source="craft" and offline=true/false (there is no expedition-loot hook). first_recipe: first crafted item. first_equip: first item put on a hero. first_class: first class confirmed. first_send: first explicit send. first_synergy_send: first explicit send with any equipped item. first_expedition_start: first send of any kind. first_result: first win or defeat (retreats excluded). first_win: first cleared floor. first_automation: first automatic send from "repeat" or "advance". first_specialization_seen: specialization picker first shown on the Heroes tab. first_specialization_unlocked_seen: picker first shown with a choice available. first_specialization: first confirmed specialization',
         events: `expedition_start and expedition_result in order, with every clock at that instant; up to ${MAX_EVENTS}, later ones counted in eventsDropped. gameMs is expedition game time at 1x (x20 does not change it); fast tells whether x20 was on at the send`,
         personalData: 'none; no names, free text, network requests, device details or random identifiers are exported',
       },
@@ -2066,7 +2052,7 @@ function vPresetsPanel(lockedRun) {
 //   enemy tables, rewards). It is stamped on the save and on each expedition at departure,
 //   so a run in progress keeps the rules it started with across an update.
 (function (root) {
-  const SAVE_SCHEMA_VERSION = 1;
+  const SAVE_SCHEMA_VERSION = 2;
   const RULES_VERSION = 1;
 
   // Rules a pre-versioning expedition ran under. Each value matches what the engine already
@@ -2102,6 +2088,17 @@ function vPresetsPanel(lockedRun) {
         pinRunRules(save.dg);
         if (save.dg.seed == null && ctx.initialSeed) save.dg.seed = ctx.initialSeed(save.dg.d, save.dg.f);
       }
+      return save;
+    },
+    // 1 -> 2: gathering professions were removed from the village.
+    save => {
+      const removedSkills = ['min', 'wc', 'ext'];
+      if (isObject(save.xp)) for (const skill of removedSkills) delete save.xp[skill];
+      if (typeof save.act === 'string' && save.act.startsWith('g:')) {
+        save.act = null;
+        save.prog = 0;
+      }
+      if (removedSkills.includes(save.sk)) save.sk = 'frg';
       return save;
     }
   ];
@@ -2334,10 +2331,10 @@ function vPresetsPanel(lockedRun) {
 })(globalThis);
 </script>
 <script>const $=s=>document.querySelector(s);
-const SK={min:tr('Mineração', 'Mining'),frg:tr('Forja', 'Smithing'),wc:tr('Corte', 'Woodcutting'),arc:tr('Arcoaria', 'Fletching'),ext:tr('Extração', 'Crystal mining'),enc:tr('Artesanato Arcano', 'Arcane Crafting'),runa:tr('Encantamento','Enchanting')};
-const SKC={min:'min',frg:'min',wc:'wc',arc:'wc',ext:'ext',enc:'ext',runa:'ext'};
-const HINT={min:tr('Minérios para a Forja. Também vão nas pontas dos arcos e nos cetros.', 'Ore for smithing, arrowheads, and scepters.'),frg:tr('Espadas e armaduras pesadas, para Guerreiro e Clérigo.', 'Forge swords for warriors and heavy armor for warriors and clerics.'),wc:tr('Madeira para a Arcoaria. Também vai nas espadas e nos cajados.', 'Wood for fletching, sword hilts, and staves.'),arc:tr('Arcos e coletes. O arco é do Arqueiro; o colete serve também ao Guerreiro.', 'Make bows for archers and vests for archers and warriors.'),ext:tr('Cristais para o Artesanato Arcano. Também vão nos coletes.', 'Crystals for Arcane Crafting and for making vests.'),enc:tr('Cajados, cetros e mantos, para Mago e Clérigo. O manto serve também ao Arqueiro.', 'Make staves for mages and scepters for clerics. Both can wear robes, as can archers.'),runa:tr('Vença um andar para trazer um reagente da masmorra. Use-o em uma arma fabricada.','Clear a floor to bring back its dungeon reagent. Use it on a crafted weapon.')};
-const MAT={cobre:[tr('Cobre', 'Copper'),'min',1,8],ferro:[tr('Ferro', 'Iron'),'min',15,20],astralio:[tr('Astrálio', 'Astralium'),'min',30,45,'fragmento'],pinho:[tr('Pinho', 'Pine'),'wc',1,8],carvalho:[tr('Carvalho', 'Oak'),'wc',15,20],ebano:[tr('Ébano', 'Ebony'),'wc',30,45,'semente'],quartzo:[tr('Quartzo', 'Quartz'),'ext',1,8],ametista:[tr('Ametista', 'Amethyst'),'ext',15,20],cristal:[tr('Cristal estelar', 'Star crystal'),'ext',30,45,'nucleo']};
+const SK={frg:tr('Forja', 'Smithing'),arc:tr('Arcoaria', 'Fletching'),enc:tr('Artesanato Arcano', 'Arcane Crafting'),runa:tr('Encantamento','Enchanting')};
+const SKC={frg:'min',arc:'wc',enc:'ext',runa:'ext'};
+const HINT={frg:tr('Espadas e armaduras pesadas, para Guerreiro e Clérigo.', 'Forge swords for warriors and heavy armor for warriors and clerics.'),arc:tr('Arcos e coletes. O arco é do Arqueiro; o colete serve também ao Guerreiro.', 'Make bows for archers and vests for archers and warriors.'),enc:tr('Cajados, cetros e mantos, para Mago e Clérigo. O manto serve também ao Arqueiro.', 'Make staves, scepters, and robes for mages and clerics. Archers can wear the robes too.'),runa:tr('Vença um andar para trazer um reagente da masmorra. Use-o em uma arma fabricada.','Clear a floor to bring back its dungeon reagent. Use it on a crafted weapon.')};
+const MAT={cobre:{n:tr('Cobre','Copper'),group:'ore'},ferro:{n:tr('Ferro','Iron'),group:'ore'},astralio:{n:tr('Astrálio','Astralium'),group:'ore'},pinho:{n:tr('Pinho','Pine'),group:'wood'},carvalho:{n:tr('Carvalho','Oak'),group:'wood'},ebano:{n:tr('Ébano','Ebony'),group:'wood'},quartzo:{n:tr('Quartzo','Quartz'),group:'gem'},ametista:{n:tr('Ametista','Amethyst'),group:'gem'},cristal:{n:tr('Cristal estelar','Star crystal'),group:'gem'}};
 const RARE={fragmento:tr('Fragmento estelar', 'Star fragment'),semente:tr('Semente cinzenta', 'Ashen seed'),nucleo:tr('Núcleo arcano', 'Arcane core')};
 const TM={ore:['cobre','ferro','astralio'],wood:['pinho','carvalho','ebano'],gem:['quartzo','ametista','cristal']};
 const BASES={
@@ -2412,10 +2409,10 @@ const ICON={luta:'<path d="M5 19l4-4M7 13l4 4M10 14L20 4V3h-1L9 13"/>',boss:'<pa
 const xpAt=L=>L<=1?0:Math.floor(40*(Math.pow(1.115,L-1)-1)/.115);
 const lvOf=x=>{let L=1;while(L<99&&x>=xpAt(L+1))L++;return L};
 const pct=x=>{const l=lvOf(x);return(x-xpAt(l))/(xpAt(l+1)-xpAt(l))*100};
-const nm=k=>MAT[k]?MAT[k][0]:RARE[k]||REAGENTS[k]||k;
-const mc=k=>MAT[k]?'c-'+MAT[k][1]:'c-rr';
+const nm=k=>MAT[k]?MAT[k].n:RARE[k]||REAGENTS[k]||k;
+const mc=k=>MAT[k]?'c-'+({ore:'min',wood:'wc',gem:'ext'}[MAT[k].group]):'c-rr';
 function iname(base, tier) {
-  const item = BASES[base], material = MAT[TM[item.main][tier - 1]][0];
+  const item = BASES[base], material = MAT[TM[item.main][tier - 1]].n;
   return tr(item.n + ' de ' + material.toLowerCase(), material + ' ' + item.n.toLowerCase());
 }
 function istats(item) {
@@ -2438,9 +2435,9 @@ const L=sk=>lvOf(S.xp[sk] || 0);
 const add=(o,k,n)=>{o[k]=(o[k]||0)+n};
 const has=o=>Object.entries(o).every(([k,q])=>(S.mat[k]||0)>=q);
 const newH=i=>({id:i,n:HN[i],xp:0,cls:'recruta',cx:{},eq:{arma:null,armadura:null}});
-const fresh=()=>({xp:{min:0,frg:0,wc:0,arc:0,ext:0,enc:0,runa:0},mat:{},gear:[],uid:1,act:null,prog:0,heroes:[newH(0),newH(1)],attempts:{},best:0,runs:0,dg:null,cl:{},then:'voltar',fast:false,sel:null,seen:{},last:Date.now(),tab:'vila',sk:'min',lastRun:null});
+const fresh=()=>({xp:{frg:0,arc:0,enc:0,runa:0},mat:{},gear:[],uid:1,act:null,prog:0,heroes:[newH(0),newH(1)],attempts:{},best:0,runs:0,dg:null,cl:{},then:'voltar',fast:false,sel:null,seen:{},last:Date.now(),tab:'vila',sk:'frg',lastRun:null});
 // The new-game playtest measures from zero, so its first save is empty instead of the showcase.
-function demo(){if(newGamePlaytest)return fresh();const s=fresh();s.xp={min:xpAt(8)+20,frg:xpAt(6)+10,wc:xpAt(7),arc:xpAt(4)+5,ext:xpAt(5),enc:xpAt(4),runa:0};s.mat={cobre:24,pinho:18,quartzo:10};
+function demo(){if(newGamePlaytest)return fresh();const s=fresh();s.xp={frg:xpAt(6)+10,arc:xpAt(4)+5,enc:xpAt(4),runa:0};s.mat={cobre:24,pinho:18,quartzo:10};
   s.gear=[{u:1,b:'espada',t:1},{u:2,b:'placas',t:1},{u:3,b:'arco',t:1},{u:4,b:'cajado',t:1}];s.uid=5;
   Object.assign(s.heroes[0],{xp:xpAt(3)+10,cls:'guerreiro',cx:{guerreiro:xpAt(2)},eq:{arma:1,armadura:2}});
   Object.assign(s.heroes[1],{xp:xpAt(2)+10});
@@ -2456,6 +2453,8 @@ function mineCheckpoint() {
     sel:{d:'mina',f:3}, tab:'masmorra', fast:true, act:null
   });
 }
+function initialGame(){return minePlaytest?mineCheckpoint():demo()}
+
 const gear=u=>S.gear.find(g=>g.u===u);
 const baseWeaponInterval=base=>WEAPON_INTERVALS[base]??UNARMED_INTERVAL;
 const weaponInterval=h=>WEAPON_INTERVALS[gear(h.eq.arma)?.b]??UNARMED_INTERVAL;
@@ -2475,14 +2474,12 @@ const UNL=[4,8,12];const heroCap=()=>2+UNL.filter(f=>S.best>=f).length;
 function syncHeroes(){while(S.heroes.length<Math.min(5,heroCap())){const h=newH(S.heroes.length);S.heroes.push(h);if(!quiet)toast(h.n + tr(' se juntou ao exército, ainda sem classe', ' joined the roster as a recruit'))}}
 
 /* ofícios */
-function lockG(k){const m=MAT[k];if(L(m[1])<m[2])return`${tr('nível','level')} ${m[2]}`;if(m[4]&&!S.seen[m[4]])return tr(`traga ${RARE[m[4]]} da masmorra`, `bring back ${RARE[m[4]]} from a dungeon`);return''}
-function cur(){if(!S.act)return null;const[k,id]=S.act.split(':');if(k==='g'){const m=MAT[id];return{k,id,sk:m[1],lvl:m[2],xp:m[3],n:tr('Coletando ', 'Gathering ')+m[0].toLowerCase()}}const r=REC.find(x=>x.id===id);return{...r,k,n:tr('Criando ', 'Crafting ')+iname(r.b,r.t).toLowerCase()}}
+function cur(){if(!S.act)return null;const[k,id]=S.act.split(':');if(k!=='r')return null;const r=REC.find(x=>x.id===id);return r?{...r,k,n:tr('Criando ', 'Crafting ')+iname(r.b,r.t).toLowerCase()}:null}
 function T(){const a=cur();return a?2400*(1-Math.min(.4,(L(a.sk)-a.lvl)*.015)):2400}
 function gainSk(sk,x){const b=L(sk);S.xp[sk]+=x;if(L(sk)>b&&!quiet)toast(SK[sk] + tr(' subiu para o nível ', ' reached level ') + L(sk))}
-function act(){const a=cur();if(!a)return false;
-  if(a.k==='g'){if(lockG(a.id))return false;add(S.mat,a.id,1);window.playtestTelemetry?.milestone('first_reward',{source:'gather',offline:quiet});gainSk(a.sk,a.xp);if(!quiet && a.sk==='min') harvest={id:a.id,time:Date.now(),count:1,xp:a.xp};return true}
+function act(){const a=cur();if(!a||a.k!=='r'||!REC.some(r=>r.id===a.id))return false;
   if(L(a.sk)<a.lvl||!has(a.in))return false;for(const[k,q]of Object.entries(a.in))S.mat[k]-=q;S.gear.push({u:S.uid++,b:a.b,t:a.t});window.playtestTelemetry?.milestone('first_reward',{source:'craft',offline:quiet});window.playtestTelemetry?.milestone('first_recipe',{offline:quiet});gainSk(a.sk,a.xp);heroDirty=true;return true}
-function step(dt){if(!S.act)return 0;let n=0;S.prog+=dt;while(S.act&&S.prog>=T()){S.prog-=T();if(act())n++;else{const wasGathering=isGatheringAction(S.act);stopAction();if(!quiet)toast(wasGathering?tr(null,'Gathering stopped.'):tr('Faltam materiais: ofício parado', 'Out of materials. Crafting stopped.'))}}return n}
+function step(dt){if(!S.act)return 0;let n=0;S.prog+=dt;while(S.act&&S.prog>=T()){S.prog-=T();if(act())n++;else{stopAction();if(!quiet)toast(tr('Faltam materiais: ofício parado', 'Out of materials. Crafting stopped.'))}}return n}
 
 /* masmorra */
 const DUN=[
@@ -2561,9 +2558,7 @@ function unitSprite(kind) {
 function landscape(place) {
   return `<img class="pixel-art landscape" src="${artUrl('places',place)}" width="256" height="64" alt="">`;
 }
-const professionPlace = {
-  min: 'mina', frg: 'forja', wc: 'floresta', arc: 'arcoaria', ext: 'cripta', enc: 'encantamento', runa: 'cripta'
-};
+const professionPlace = {frg:'forja',arc:'arcoaria',enc:'encantamento',runa:'cripta'};
 const illustratedItems = new Set([
   'cobre','ferro','astralio','pinho','carvalho','ebano','quartzo','ametista','cristal',
   'brasa','resina','ectoplasma','fragmento','semente','nucleo',
@@ -2629,37 +2624,22 @@ function equipmentMenuMarkup(hero, slot, lockedRun) {
 }
 function renderTop(){const tot=['frg','arc','enc','runa'].reduce((a,k)=>a+L(k),0);
   $('#kpis').innerHTML=`<div class="kpi"><b>${tot}</b><span>${tr("nível total", "total level")}</span></div><div class="kpi"><b>${S.best}</b><span>${S.best === 1 ? tr("andar concluído","floor cleared") : tr("andares concluídos","floors cleared")}</span></div><div class="kpi"><b>${S.heroes.length}/5</b><span>${tr("heróis", "heroes")}</span></div>`;
-  // The professions screen lives inside the village (Forge, Alchemist, Gathering grounds), so its tab lights Village.
+  // The professions screen lives inside the village, so its tab lights Village.
   $('#tabs').innerHTML=[['vila',tr(null,'Village')],['inventario',tr('Inventário', 'Inventory')],['herois',tr('Heróis', 'Heroes')],['masmorra',tr('Masmorra', 'Dungeon')]].map(([k,n])=>`<button class="tab ${S.tab===k||k==='vila'&&S.tab==='oficios'?'on':''}" data-tab="${k}">${n}</button>`).join('')}
 
 /* village (prototype for issue #63): a hub that reorganizes the existing screens; no rule changes */
-const BUILDINGS={
- forja:{n:tr(null,'Forge'),role:tr(null,'Smithing, Fletching and Arcane Crafting.'),sk:['frg','arc','enc'],place:'forja'},
- alquimista:{n:tr(null,'Alchemist'),role:tr(null,'Enchanting. Potions will be brewed here.'),sk:['runa'],place:'encantamento'},
- // Gathering is being removed (#63) and has no card in the village. This entry only lets a save that is
- // already gathering reach its screen from the profession card, to watch or stop it.
- coleta:{n:tr(null,'Gathering grounds'),role:tr(null,'Mining, Woodcutting and Crystal mining.'),sk:['min','wc','ext'],place:'mina'}};
-const GATHERING_SKILLS=BUILDINGS.coleta.sk;
-const isGatheringAction=act=>typeof act==='string'&&act.startsWith('g:')&&!!MAT[act.slice(2)]&&GATHERING_SKILLS.includes(MAT[act.slice(2)][1]);
-function normalizeVillageSkill(){if(GATHERING_SKILLS.includes(S.sk)&&!isGatheringAction(S.act))S.sk='frg'}
+const BUILDINGS={forja:{n:tr(null,'Forge'),role:tr(null,'Smithing, Fletching and Arcane Crafting.'),sk:['frg','arc','enc'],place:'forja'},alquimista:{n:tr(null,'Alchemist'),role:tr(null,'Enchanting. Potions will be brewed here.'),sk:['runa'],place:'encantamento'}};
 const buildingOf=sk=>Object.keys(BUILDINGS).find(k=>BUILDINGS[k].sk.includes(sk))||'forja';
 function navigateToBuilding(key){
   if(!BUILDINGS[key])return;
-  normalizeVillageSkill();
-  if(key==='coleta'&&!isGatheringAction(S.act))key='forja';
   const B=BUILDINGS[key];if(!B.sk.includes(S.sk))S.sk=B.sk[0];
   S.tab='oficios';render();
 }
 function navigateToTab(tab){
-  normalizeVillageSkill();
-  if(tab==='oficios'&&S.act)S.sk=cur().sk;
+  const action=cur();if(tab==='oficios'&&action)S.sk=action.sk;
   S.tab=tab;render();
 }
-function stopAction(){
-  const wasGathering=isGatheringAction(S.act);
-  S.act=null;S.prog=0;
-  if(wasGathering)S.sk='frg';
-}
+function stopAction(){S.act=null;S.prog=0}
 const CHEST_ICON=`<svg class="vc-icon" viewBox="0 0 24 24" aria-hidden="true">${ICON.bau}</svg>`;
 function villageCard(target, art, name, role, status, ruin=false) {
   const inner=`<span class="vc-art">${art}</span><span class="vc-info"><b>${name}</b><small>${role}</small><span class="vc-status">${status}</span></span>`;
@@ -2693,18 +2673,16 @@ function vVila() {
   ];
   return `<section class="panel"><div class="ph"><h2>${tr(null,'Village')}</h2><small>${tr(null,'Choose a building.')}</small></div><div class="village">${cards.join('')}</div></section>`;
 }
-function vOficios(){const sk=S.sk,a=cur(),isG=['min','wc','ext'].includes(sk),bk=buildingOf(sk),B=BUILDINGS[bk];
+function vOficios(){const sk=S.sk,a=cur(),bk=buildingOf(sk),B=BUILDINGS[bk];
   const mats=Object.keys(MAT).concat(Object.keys(RARE),Object.keys(REAGENTS)).filter(k=>S.mat[k]>0);
   let rows='';
   if(sk==='runa')rows=enchantWorkshop();
-  else if(isG)rows=`<div class="rows">${Object.keys(MAT).filter(k=>MAT[k][1]===sk).map(k=>{const m=MAT[k],lk=lockG(k),on=a&&a.k==='g'&&a.id===k,rare=m[4]&&L(m[1])>=m[2]&&!S.seen[m[4]]?m[4]:'';
-    return`<button class="row ${mc(k)} ${on?'on':''}" data-act="${on?'stop':'g:'+k}" ${lk?'disabled':''}><span class="nm item-label">${itemIcon(k)}${m[0]}</span><span class="mt">${lk?tr('bloqueado', 'locked'):on?tr('parar', 'stop'):m[3]+' xp'}</span><span class="sub">${lk?(rare?itemIcon(rare):'')+tr('Requer ', 'Requires ')+lk:`${tr('Nível','Level')} ${m[2]} · ${tr('em estoque','owned')} ${S.mat[k]||0}`}</span>${on?'<i class="bar" id="pb"></i>':''}</button>`}).join('')}</div>`;
   else for(let t=1;t<=3;t++){rows+=`<div class="tier">${tr("Nível","Tier")} ${t===1?tr('básico', 'basic'):t===2?tr('avançado', 'advanced'):tr('lendário', 'legendary')}</div><div class="rows">${REC.filter(r=>r.sk===sk&&r.t===t).map(r=>{const lk=L(sk)<r.lvl,on=a&&a.k==='r'&&a.id===r.id,B=BASES[r.b],own=S.gear.filter(g=>g.b===r.b&&g.t===t).length;
     return`<button class="row c-${SKC[sk]} ${on?'on':''}" data-act="${on?'stop':'r:'+r.id}" ${lk||(!on&&!has(r.in))?'disabled':''}><span class="nm item-label">${itemIcon(r.id)}${iname(r.b,t)}</span><span class="mt">${lk?tr('nível ', 'level ')+r.lvl:on?tr('parar', 'stop'):r.xp+' xp'}</span><span class="sub">${B.cls.map(c=>CL[c].n).join(', ')} · ${sfmt(istats(r))}${B.slot==='arma'?' · '+tr('ataque base ','base attack ')+numberLabel(baseWeaponInterval(r.b))+' s':''}</span><span class="sub">${reqH(r.in)}${own?` · ${tr('em estoque','owned')} ${own}`:''}</span>${on?'<i class="bar" id="pb"></i>':''}</button>`}).join('')}</div>`}
   return`<div class="building-head"><button type="button" class="recruit-link" data-tab="vila">← ${tr(null,'Village')}</button><h2>${B.n}</h2><small>${B.role}</small></div>
   <div class="chips">${mats.length?mats.map(k=>materialChip(k,S.mat[k])).join(''):`<span class="hint">${tr("Sem materiais ainda.", "No materials yet.")}</span>`}</div>
   <div class="of"><nav class="sknav"><div class="pair"><small>${B.n}</small>${B.sk.map(k=>`<button class="skb c-${SKC[k]} ${S.sk===k?'on':''}" data-sk="${k}">${craftIcon(k)}<span>${SK[k]}</span><b>${L(k)}</b></button>`).join('')}</div></nav>
-  <section class="panel profession-panel c-${SKC[sk]}">${landscape(professionPlace[sk])}<div class="ph"><h2>${isG ? '' : craftIcon(sk)}${SK[sk]} ${L(sk)}</h2><small>${Math.floor(S.xp[sk])} xp</small></div><div class="pg" style="margin-bottom:8px"><i style="width:${pct(S.xp[sk])}%"></i></div><p class="hint" style="margin-bottom:10px">${HINT[sk]}</p>${rows}</section></div>`}
+  <section class="panel profession-panel c-${SKC[sk]}">${landscape(professionPlace[sk])}<div class="ph"><h2>${craftIcon(sk)}${SK[sk]} ${L(sk)}</h2><small>${Math.floor(S.xp[sk])} xp</small></div><div class="pg" style="margin-bottom:8px"><i style="width:${pct(S.xp[sk])}%"></i></div><p class="hint" style="margin-bottom:10px">${HINT[sk]}</p>${rows}</section></div>`}
 function specializationPicker(hero, lockedRun) {
   if (hero.cls !== 'arqueiro') return '';
   const options = [...SPECIALIZATIONS.values()].filter(option => option.baseClassId === hero.cls);
@@ -2890,7 +2868,7 @@ function dungeonDrops(D) {
   const materialGroupText=`${Math.round(LOOT_OWN_GROUP_CHANCE*100)}% ${tr(null,'dungeon group')} · ${Math.round((1-LOOT_OWN_GROUP_CHANCE)*100)}% ${tr(null,'random group (may be the dungeon group)')} · ${tr(null,'same tier')}`;
   const rareStartFloor=Array.from({length:FLOORS},(_,i)=>i+1).find(f=>lvlD(D,f)>=RARE_DROP_MIN_LEVEL);
   const rareDropText=`${Math.round(RARE_DROP_CHANCE*100)}% ${tr(null,'per non-boss kill from floor')} ${rareStartFloor}`;
-  return `<div class="dc-drops"><div><small>${tr(null,'Drops')}</small>${materials}</div><div><small>${tr(null,'Material group')}</small><span>${materialGroupText}</span><small>${tr(null,'Random rare')}</small><span>${rareDropText}</span></div><div><small>${tr(null,'Bosses')}</small>${item(RAREOF[D.id])}</div><div><small>${tr('Ao concluir','On clear')}</small>${item(ENCHANTMENTS[D.id].reagent)}</div></div>`;
+  return `<div class="dc-drops"><div><small>${tr(null,'Drops')}</small>${materials}</div><div><small>${tr(null,'Material group')}</small><span>${materialGroupText}</span><small>${tr(null,'Random rare')}</small><span>${rareDropText}</span></div><div><small>${tr(null,'Bosses')}</small>${item(RAREOF[D.id],tr(null,'Kept for later'))}</div><div><small>${tr('Ao concluir','On clear')}</small>${item(ENCHANTMENTS[D.id].reagent)}</div></div>`;
 }
 function vMasmorra(){
   if(!S.sel||!dunOpen(dun(S.sel.d))||S.sel.f>cleared(S.sel.d)+1){const D=DUN.filter(dunOpen).find(d=>cleared(d.id)<FLOORS)||DUN[0];S.sel={d:D.id,f:Math.min(FLOORS,cleared(D.id)+1)}}
@@ -2955,7 +2933,7 @@ function importSaveCode(text){
   catch(error){return{ok:false,message:english(IMPORT_ERRORS[error.code]||IMPORT_ERRORS.IMPORT_INVALID)}}
   const now=Date.now();incoming.last=now;incoming.clockHigh=Math.max(now,S.clockHigh||0);
   if(!saveStore.replace(S,incoming))return{ok:false,message:english('The save could not be stored. Your current game is unchanged.')}
-  S=incoming;harvest=null;selectedWeapon=null;pendingSpecialization=null;equipmentMenu=null;
+  S=incoming;selectedWeapon=null;pendingSpecialization=null;equipmentMenu=null;
   syncHeroes();return{ok:true}
 }
 function save(){SaveSystem.markClock(S,Date.now());return saveStore.save(S)}
@@ -2999,7 +2977,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
   if(d.building&&BUILDINGS[d.building]){navigateToBuilding(d.building);return}
   if(d.tab){if(equipmentMenu){closeEquipmentMenu();equipmentMenuFocus=null}navigateToTab(d.tab);return}
   if(d.sk){S.sk=d.sk;render();return}
-  if(d.act){harvest=null;if(d.act==='stop')stopAction();else{S.act=d.act;S.prog=0}window.playtestTelemetry?.decision('profession_start_or_stop');save();render();return}
+  if(d.act){if(d.act==='stop')stopAction();else{const [kind,id,...extra]=String(d.act).split(':');const recipe=kind==='r'&&!extra.length?REC.find(r=>r.id===id):null;if(!recipe)return;S.act=d.act;S.prog=0}window.playtestTelemetry?.decision('profession_start_or_stop');save();render();return}
   if(d.specPreview){
     pendingSpecialization={heroId:Number(d.h),id:d.specPreview};
     render();
@@ -3109,22 +3087,21 @@ $('#reset').addEventListener('click', e => {
   clearTimeout(resetTimer);
   delete button.dataset.armed;
   button.textContent = resetLabel();
-  S = minePlaytest ? mineCheckpoint() : fresh();
+  S = initialGame();
   window.playtestTelemetry?.reset();
   if (minePlaytest && paceOne) S.fast = false;
-  harvest=null;selectedWeapon=null;
+  selectedWeapon=null;
   $('#fast').checked = S.fast;
   save();
   render();
   toast(minePlaytest ? tr('Grupo pronto para o próximo teste.', 'Party ready for the next playtest.') :
-    tr('Jogo novo. Dois heróis sem classe esperam por você.', 'New game. Two recruits are waiting for their classes.'));
+    tr(null, 'Starting party ready.'));
 });
 
-function start(d){S=d&&d.heroes&&d.cl?SaveSystem.migrate(d,{defaults:fresh,initialSeed:(id,f)=>initialSeed(dun(id),f,0)}).save:load()||(minePlaytest?mineCheckpoint():demo());
+function start(d){S=d&&d.heroes&&d.cl?SaveSystem.migrate(d,{defaults:fresh,initialSeed:(id,f)=>initialSeed(dun(id),f,0)}).save:load()||initialGame();
   saveStore.claim();
-  normalizeVillageSkill();
   if (minePlaytest && paceOne) S.fast = false;
-  catchUp(Date.now());normalizeVillageSkill();save();
+  catchUp(Date.now());save();
   syncHeroes();render();$('#fast').checked=!!S.fast;
   let prev=Date.now(),cnt=0,paused=!!document.hidden;
   const pause=()=>{if(paused)return;paused=true;save()};
@@ -3145,7 +3122,7 @@ function start(d){S=d&&d.heroes&&d.cl?SaveSystem.migrate(d,{defaults:fresh,initi
     if(re&&!(selF&&S.tab!=='herois'&&had===S.dg))render();
     else{if(S.tab==='masmorra'&&S.dg){const lv=$('#live');if(lv)lv.innerHTML=vLive()}if(n>0||cnt%10===0)renderTop();
       if(n>0||cnt%10===0||previousFight!==S.dg?.fight||previousWave!==S.dg?.w||hasActionPose()||runeCueRemaining()===0&&runeCueUntil>0)activityCards()}
-    const progress=Math.min(1,S.prog/T());miningFrame(progress);
+    const progress=Math.min(1,S.prog/T());
     const p=(progress*100)+'%',pb=$('#pb'),sp=$('#spb'),dp=$('#dpb');if(pb)pb.style.width=p;if(sp)sp.style.width=S.act?p:'0';if(dp)dp.style.width=S.dg?Math.min(100,S.dg.t/FLOOR_MS*100)+'%':'0';
     if(++cnt%50===0)save()},100);
 }
