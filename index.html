@@ -1136,13 +1136,17 @@ function fightTick(run, team, live) {
   }
 }
 
+const LOOT_OWN_GROUP_CHANCE = .7; // Provisional, for Ian to tune
+const RARE_DROP_CHANCE = .04; // Provisional, for Ian to tune
+const RARE_DROP_MIN_LEVEL = 6; // Provisional, for Ian to tune
+
 function collectLoot(run, dungeon, foe, level) {
   // Loot is rolled separately, so forecasting neither rolls loot nor restricts its variety.
-  const group = Math.random() < .7 ? dungeon.loot : sample(['ore','wood','gem'], Math.random());
+  const group = Math.random() < LOOT_OWN_GROUP_CHANCE ? dungeon.loot : sample(['ore','wood','gem'], Math.random());
   add(run.bag, TM[group][tierOf(level) - 1], 1 + Math.floor(Math.random() * 3));
   let rare;
   if (foe.k === 'boss') rare = RAREOF[dungeon.id];
-  else if (level >= 6 && Math.random() < .04) rare = sample(Object.keys(RARE), Math.random());
+  else if (level >= RARE_DROP_MIN_LEVEL && Math.random() < RARE_DROP_CHANCE) rare = sample(Object.keys(RARE), Math.random());
   if (rare) add(run.bag, rare, 1);
   return rare;
 }
@@ -2478,7 +2482,7 @@ function gainSk(sk,x){const b=L(sk);S.xp[sk]+=x;if(L(sk)>b&&!quiet)toast(SK[sk] 
 function act(){const a=cur();if(!a)return false;
   if(a.k==='g'){if(lockG(a.id))return false;add(S.mat,a.id,1);window.playtestTelemetry?.milestone('first_reward',{source:'gather',offline:quiet});gainSk(a.sk,a.xp);if(!quiet && a.sk==='min') harvest={id:a.id,time:Date.now(),count:1,xp:a.xp};return true}
   if(L(a.sk)<a.lvl||!has(a.in))return false;for(const[k,q]of Object.entries(a.in))S.mat[k]-=q;S.gear.push({u:S.uid++,b:a.b,t:a.t});window.playtestTelemetry?.milestone('first_reward',{source:'craft',offline:quiet});window.playtestTelemetry?.milestone('first_recipe',{offline:quiet});gainSk(a.sk,a.xp);heroDirty=true;return true}
-function step(dt){if(!S.act)return 0;let n=0;S.prog+=dt;while(S.act&&S.prog>=T()){S.prog-=T();if(act())n++;else{S.act=null;S.prog=0;if(!quiet)toast(tr('Faltam materiais: ofício parado', 'Out of materials. Crafting stopped.'))}}return n}
+function step(dt){if(!S.act)return 0;let n=0;S.prog+=dt;while(S.act&&S.prog>=T()){S.prog-=T();if(act())n++;else{const wasGathering=isGatheringAction(S.act);stopAction();if(!quiet)toast(wasGathering?tr(null,'Gathering stopped.'):tr('Faltam materiais: ofício parado', 'Out of materials. Crafting stopped.'))}}return n}
 
 /* masmorra */
 const DUN=[
@@ -2623,7 +2627,7 @@ function equipmentMenuMarkup(hero, slot, lockedRun) {
   }).join('');
   return `<div class="gear-menu" role="dialog" aria-label="${tr('Bolsa de equipamentos','Equipment bag')}"><div class="gear-menu-head"><b>${hero.n} · ${slot==='arma'?tr('Arma','Weapon'):tr('Armadura','Armor')}</b><button type="button" class="gear-menu-close" data-eq-cancel="${hero.id}" aria-label="${tr('Fechar','Close')}">×</button></div>${rows||`<p class="hint">${tr('Nenhuma peça compatível livre.','No compatible equipment is free.')}</p>`}${current?`<button type="button" class="gear-remove" data-eq-remove="1" data-h="${hero.id}" data-slot="${slot}" ${lockedRun?'disabled':''}>${tr('Remover equipamento','Remove equipment')}</button>`:''}</div>`;
 }
-function renderTop(){const tot=Object.keys(SK).reduce((a,k)=>a+L(k),0);
+function renderTop(){const tot=['frg','arc','enc','runa'].reduce((a,k)=>a+L(k),0);
   $('#kpis').innerHTML=`<div class="kpi"><b>${tot}</b><span>${tr("nível total", "total level")}</span></div><div class="kpi"><b>${S.best}</b><span>${S.best === 1 ? tr("andar concluído","floor cleared") : tr("andares concluídos","floors cleared")}</span></div><div class="kpi"><b>${S.heroes.length}/5</b><span>${tr("heróis", "heroes")}</span></div>`;
   // The professions screen lives inside the village (Forge, Alchemist, Gathering grounds), so its tab lights Village.
   $('#tabs').innerHTML=[['vila',tr(null,'Village')],['inventario',tr('Inventário', 'Inventory')],['herois',tr('Heróis', 'Heroes')],['masmorra',tr('Masmorra', 'Dungeon')]].map(([k,n])=>`<button class="tab ${S.tab===k||k==='vila'&&S.tab==='oficios'?'on':''}" data-tab="${k}">${n}</button>`).join('')}
@@ -2635,7 +2639,27 @@ const BUILDINGS={
  // Gathering is being removed (#63) and has no card in the village. This entry only lets a save that is
  // already gathering reach its screen from the profession card, to watch or stop it.
  coleta:{n:tr(null,'Gathering grounds'),role:tr(null,'Mining, Woodcutting and Crystal mining.'),sk:['min','wc','ext'],place:'mina'}};
+const GATHERING_SKILLS=BUILDINGS.coleta.sk;
+const isGatheringAction=act=>typeof act==='string'&&act.startsWith('g:')&&!!MAT[act.slice(2)]&&GATHERING_SKILLS.includes(MAT[act.slice(2)][1]);
+function normalizeVillageSkill(){if(GATHERING_SKILLS.includes(S.sk)&&!isGatheringAction(S.act))S.sk='frg'}
 const buildingOf=sk=>Object.keys(BUILDINGS).find(k=>BUILDINGS[k].sk.includes(sk))||'forja';
+function navigateToBuilding(key){
+  if(!BUILDINGS[key])return;
+  normalizeVillageSkill();
+  if(key==='coleta'&&!isGatheringAction(S.act))key='forja';
+  const B=BUILDINGS[key];if(!B.sk.includes(S.sk))S.sk=B.sk[0];
+  S.tab='oficios';render();
+}
+function navigateToTab(tab){
+  normalizeVillageSkill();
+  if(tab==='oficios'&&S.act)S.sk=cur().sk;
+  S.tab=tab;render();
+}
+function stopAction(){
+  const wasGathering=isGatheringAction(S.act);
+  S.act=null;S.prog=0;
+  if(wasGathering)S.sk='frg';
+}
 const CHEST_ICON=`<svg class="vc-icon" viewBox="0 0 24 24" aria-hidden="true">${ICON.bau}</svg>`;
 function villageCard(target, art, name, role, status, ruin=false) {
   const inner=`<span class="vc-art">${art}</span><span class="vc-info"><b>${name}</b><small>${role}</small><span class="vc-status">${status}</span></span>`;
@@ -2863,7 +2887,10 @@ function dungeonDrops(D) {
   for (let f=1; f<=FLOORS; f++) { const t=tierOf(lvlD(D,f)); if(!byTier.has(t)) byTier.set(t,[]); byTier.get(t).push(f); }
   const item=(k,note)=>`<span class="item-label">${itemIcon(k)}${nm(k)}${note?` <small>${note}</small>`:''}</span>`;
   const materials=[...byTier].map(([t,floors])=>item(TM[D.loot][t-1],floors.length===1?`${tr('andar','floor')} ${floors[0]}`:`${tr('andares','floors')} ${floors[0]}–${floors[floors.length-1]}`)).join('');
-  return `<div class="dc-drops"><div><small>${tr(null,'Drops')}</small>${materials}</div><div><small>${tr(null,'Bosses')}</small>${item(RAREOF[D.id])}</div><div><small>${tr('Ao concluir','On clear')}</small>${item(ENCHANTMENTS[D.id].reagent)}</div></div>`;
+  const materialGroupText=`${Math.round(LOOT_OWN_GROUP_CHANCE*100)}% ${tr(null,'dungeon group')} · ${Math.round((1-LOOT_OWN_GROUP_CHANCE)*100)}% ${tr(null,'random group (may be the dungeon group)')} · ${tr(null,'same tier')}`;
+  const rareStartFloor=Array.from({length:FLOORS},(_,i)=>i+1).find(f=>lvlD(D,f)>=RARE_DROP_MIN_LEVEL);
+  const rareDropText=`${Math.round(RARE_DROP_CHANCE*100)}% ${tr(null,'per non-boss kill from floor')} ${rareStartFloor}`;
+  return `<div class="dc-drops"><div><small>${tr(null,'Drops')}</small>${materials}</div><div><small>${tr(null,'Material group')}</small><span>${materialGroupText}</span><small>${tr(null,'Random rare')}</small><span>${rareDropText}</span></div><div><small>${tr(null,'Bosses')}</small>${item(RAREOF[D.id])}</div><div><small>${tr('Ao concluir','On clear')}</small>${item(ENCHANTMENTS[D.id].reagent)}</div></div>`;
 }
 function vMasmorra(){
   if(!S.sel||!dunOpen(dun(S.sel.d))||S.sel.f>cleared(S.sel.d)+1){const D=DUN.filter(dunOpen).find(d=>cleared(d.id)<FLOORS)||DUN[0];S.sel={d:D.id,f:Math.min(FLOORS,cleared(D.id)+1)}}
@@ -2969,10 +2996,10 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
   if(d.presetDel&&typeof deletePreset==='function'){if(!S.dg&&deletePreset(d.presetDel)){window.playtestTelemetry?.decision('party_preset_change');render()}return}
   if(d.presetHero&&typeof togglePresetHero==='function'){if(!S.dg&&togglePresetHero(d.presetId,d.presetHero)){window.playtestTelemetry?.decision('party_preset_change');render()}return}
   if(d.browse){browseDungeons=!browseDungeons;render();$('[data-browse]')?.focus?.();return}
-  if(d.building&&BUILDINGS[d.building]){if(!BUILDINGS[d.building].sk.includes(S.sk))S.sk=BUILDINGS[d.building].sk[0];S.tab='oficios';render();return}
-  if(d.tab){if(equipmentMenu){closeEquipmentMenu();equipmentMenuFocus=null}if(d.tab==='oficios'&&S.act)S.sk=cur().sk;S.tab=d.tab;render();return}
+  if(d.building&&BUILDINGS[d.building]){navigateToBuilding(d.building);return}
+  if(d.tab){if(equipmentMenu){closeEquipmentMenu();equipmentMenuFocus=null}navigateToTab(d.tab);return}
   if(d.sk){S.sk=d.sk;render();return}
-  if(d.act){harvest=null;if(d.act==='stop'){S.act=null;S.prog=0}else{S.act=d.act;S.prog=0}window.playtestTelemetry?.decision('profession_start_or_stop');save();render();return}
+  if(d.act){harvest=null;if(d.act==='stop')stopAction();else{S.act=d.act;S.prog=0}window.playtestTelemetry?.decision('profession_start_or_stop');save();render();return}
   if(d.specPreview){
     pendingSpecialization={heroId:Number(d.h),id:d.specPreview};
     render();
@@ -3095,8 +3122,9 @@ $('#reset').addEventListener('click', e => {
 
 function start(d){S=d&&d.heroes&&d.cl?SaveSystem.migrate(d,{defaults:fresh,initialSeed:(id,f)=>initialSeed(dun(id),f,0)}).save:load()||(minePlaytest?mineCheckpoint():demo());
   saveStore.claim();
+  normalizeVillageSkill();
   if (minePlaytest && paceOne) S.fast = false;
-  catchUp(Date.now());save();
+  catchUp(Date.now());normalizeVillageSkill();save();
   syncHeroes();render();$('#fast').checked=!!S.fast;
   let prev=Date.now(),cnt=0,paused=!!document.hidden;
   const pause=()=>{if(paused)return;paused=true;save()};
