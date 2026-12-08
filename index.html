@@ -522,10 +522,21 @@ details summary{cursor:pointer;color:var(--mute);font-size:14px}
 .vc-info small { color: var(--mute); font-size: 13px; }
 .vc-status { color: var(--tc); font-size: 13px; }
 .vc.ruin { cursor: default; border-style: dashed; }
+.vc:disabled { cursor: default; color: var(--ink); opacity: 1; }
+.vc:disabled:hover, .vc.ruin:hover { border-color: var(--line); }
+.vc.ruin .vc-status span { display: block; }
+.vc.ruin .vc-status span + span { margin-top: 4px; }
 .vc.ruin .vc-art { filter: grayscale(1) brightness(.55); }
+.vc.ruin .artisan-portrait-frame { filter: saturate(.55); }
 .vc.ruin b, .vc.ruin .vc-status { color: var(--mute); }
-.building-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 12px; }
-.building-head small { color: var(--mute); font-size: 13px; }
+.village-panel { overflow: hidden; }
+.village-panel > .landscape { display: block; height: clamp(54px, 8vw, 100px); margin-bottom: 10px; }
+.building-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 12px; }
+.artisan-identity { display: flex; align-items: center; gap: 8px; color: var(--mute); font-size: 13px; }
+.artisan-portrait-frame { display: grid; flex: 0 0 48px; min-width: 48px; min-height: 48px; place-items: center; }
+.rescue-floor { position: relative; }
+.rescue-floor::before { content: ""; position: absolute; top: 3px; right: 3px; width: 5px; height: 5px; background: currentColor; transform: rotate(45deg); }
+.rescue-result { margin: 5px 0 0; }
 @media (max-width: 600px) {
   .village { grid-template-columns: 1fr 1fr; gap: 8px; }
   .vc-info { padding: 8px 10px 10px; }
@@ -637,6 +648,7 @@ function gearName(item) {
 }
 
 function enchantWeapon(uid, source) {
+  if (!skillAvailable('runa')) return false;
   const item = gear(uid), enchant = ENCHANTMENTS[source];
   if (!enchant || !item || BASES[item.b].slot !== 'arma' || item.rune === source ||
       (S.dg && owner(uid)) || !(S.mat[enchant.reagent] >= 1)) return false;
@@ -652,6 +664,7 @@ function enchantWeapon(uid, source) {
 }
 
 function enchantWorkshop() {
+  if (!skillAvailable('runa')) return '';
   const weapons = S.gear.filter(item => BASES[item.b].slot === 'arma');
   const target = weapons.find(item => item.u === selectedWeapon) || weapons[0];
   const result = S.lastEnchant;
@@ -716,9 +729,10 @@ function activityPortrait(kind, unit) {
 
 function activityCards(updateParty = true) {
   const action = cur(), run = S.dg;
-  const enchanting = runeCueUntil > Date.now();
+  const enchanting = skillAvailable('runa') && runeCueUntil > Date.now();
   const craft = $('#craft-status');
   const visibleSkill = enchanting ? 'runa' : action?.sk;
+  craft.dataset.tab = visibleSkill || skillAvailable(S.sk) ? 'oficios' : 'vila';
   craft.className = 'st c-' + (visibleSkill ? SKC[visibleSkill] : 'tc');
   $('#craft-caption').textContent = enchanting
     ? ENCHANTMENTS[runeCueSource].rune + ' · ' + SK.runa
@@ -2043,6 +2057,110 @@ function vPresetsPanel(lockedRun) {
   persist();
 })();
 </script>
+<script>const ARTISANS = {
+  thurgo: { id: 'thurgo', name: tr(null,'Thurgo'), role: tr(null,'Smith'),
+    building: 'forja', workshop: tr(null,'Forge'), skills: ['frg'], dungeon: 'mina', floor: 5, portrait: 'thurgo' },
+  hickton: { id: 'hickton', name: tr(null,'Hickton'), role: tr(null,'Fletcher'),
+    building: 'arcoaria', workshop: tr(null,'Fletcher’s Workshop'), skills: ['arc'], dungeon: 'floresta', floor: 5, portrait: 'hickton' },
+  sinina: { id: 'sinina', name: tr(null,'Sinina'), role: tr(null,'Arcanist'),
+    building: 'alquimista', workshop: tr(null,'Alchemist'), skills: ['enc','runa'], defaultSkill: 'runa', dungeon: 'cripta', floor: 5, portrait: 'sinina' },
+  salvager: { id: 'salvager', name: tr(null,'Salvager'),
+    building: 'desmanche', workshop: tr(null,'Salvage Yard'), skills: [], dungeon: 'cripta', floor: 10, icon: 'martelo' }
+};
+
+const rescued = id => Object.hasOwn(S.npc, id);
+const artisanOf = skill => Object.values(ARTISANS).find(artisan => artisan.skills.includes(skill));
+const artisanOfBuilding = key => Object.values(ARTISANS).find(artisan => artisan.building === key);
+const artisansIn = dungeon => Object.values(ARTISANS).filter(artisan => artisan.dungeon === dungeon);
+
+function skillAvailable(skill) {
+  const artisan = artisanOf(skill);
+  return !!artisan && rescued(artisan.id);
+}
+
+function rescueArtisan(dungeon, floor, time) {
+  const artisan = artisansIn(dungeon).find(record => record.floor === floor);
+  if (!artisan || rescued(artisan.id)) return [];
+  S.npc[artisan.id] = { rescuedAt: time };
+  return [artisan.id];
+}
+
+function rescueNotice(ids) {
+  const names = ids.map(id => ARTISANS[id]?.name).filter(Boolean);
+  return names.length ? tr(null,`Artisans rescued: ${names.join(', ')}.`) : '';
+}
+
+function artisanPortrait(artisan) {
+  const art = artisan.portrait
+    ? `<img class="pixel-art artisan-portrait" src="${artUrl('npcs',artisan.portrait)}" width="48" height="48" alt="">`
+    : itemIcon(artisan.icon);
+  return `<span class="artisan-portrait-frame">${art}</span>`;
+}
+
+function artisanIdentity(artisan) {
+  const name = artisan.role ? `${artisan.name} · ${artisan.role}` : artisan.name;
+  return `<span class="artisan-identity">${artisanPortrait(artisan)}<span>${name}</span></span>`;
+}
+
+function rescueLocation(artisan) {
+  return `${dun(artisan.dungeon).n} · ${tr('Andar','Floor')} ${artisan.floor}`;
+}
+
+function artisanRescueHint(artisan) {
+  const dungeon = dun(artisan.dungeon);
+  const progress = Math.min(cleared(dungeon.id), artisan.floor);
+  const prerequisite = dunOpen(dungeon) ? '' : tr(null,`Clear ${dun(dungeon.req[0]).n} · Floor ${dungeon.req[1]} to open ${dungeon.n}.`);
+  return `<span>${tr(null,`Ruins. Rescue ${artisan.name} in ${rescueLocation(artisan)}.`)}</span>
+    <span>${tr(null,`${progress}/${artisan.floor} floors cleared.`)}</span>${prerequisite ? `<span>${prerequisite}</span>` : ''}`;
+}
+
+function villageCard(target, place, name, role, status) {
+  return `<button type="button" class="vc" ${target}><span class="vc-art">${landscape(place)}</span><span class="vc-info"><b>${name}</b><small>${role}</small><span class="vc-status">${status}</span></span></button>`;
+}
+
+function artisanStatus(artisan) {
+  const action = cur();
+  if (action && artisan.skills.includes(action.sk)) return action.n;
+  if (artisan.skills.includes('runa')) {
+    const reagents = Object.keys(REAGENTS).reduce((sum, key) => sum + (S.mat[key] || 0), 0);
+    if (reagents) return reagents === 1 ? tr(null,'1 reagent ready') : tr(null,`${reagents} reagents ready`);
+    return tr(null,'Clear a floor to bring back a reagent.');
+  }
+  return tr(null,'Idle');
+}
+
+function villageArtisanCard(artisan) {
+  const {id, building, workshop, skills} = artisan;
+  const ready = rescued(id);
+  const place = !ready && !skills.length ? 'desmanche-ruinas' : building;
+  const status = !ready ? artisanRescueHint(artisan)
+    : skills.length ? artisanStatus(artisan) : tr(null,'Salvage arrives soon');
+  const contents = `<span class="vc-art">${landscape(place)}</span><span class="vc-info"><b>${workshop}</b>
+    ${artisanIdentity(artisan)}<span class="vc-status">${status}</span></span>`;
+  if (!ready) return `<div class="vc ruin" data-artisan="${id}">${contents}</div>`;
+  return `<button type="button" class="vc" data-artisan="${id}" ${skills.length ? `data-building="${building}"` : 'disabled'}>${contents}</button>`;
+}
+
+function dungeonGateStatus() {
+  if (S.dg) return `${dun(S.dg.d).n} · ${tr('Andar','Floor')} ${S.dg.f} · ${tr(null,'wave')} ${S.dg.w}/${runWaveCount(S.dg)}`;
+  if (S.lastRun) return `${tr(null,'Party at camp')} · ${S.lastRun.ok ? tr('Vitória','Victory') : S.lastRun.abort ? tr('Recuo','Retreat') : tr('Derrota','Defeat')}`;
+  return tr(null,'Party at camp');
+}
+
+function vVila() {
+  const recruits = S.heroes.filter(hero => hero.cls === 'recruta').length;
+  const materials = Object.values(S.mat).reduce((sum, quantity) => sum + Math.max(0, quantity || 0), 0);
+  const cards = [
+    ...Object.values(ARTISANS).map(villageArtisanCard),
+    villageCard('data-tab="herois"','quartel',tr(null,'Barracks'),tr(null,'Heroes, classes and parties.'),
+      `${S.heroes.length}/5 ${tr('heróis','heroes')}${recruits ? ` · ${recruits} ${recruits === 1 ? tr(null,'recruit needs a class') : tr(null,'recruits need a class')}` : ''}`),
+    villageCard('data-tab="inventario"','armazem',tr(null,'Storehouse'),tr(null,'Equipment and materials.'),
+      `${S.gear.length} ${tr(null,'equipment')} · ${materials} ${tr(null,'materials')}`),
+    villageCard('data-tab="masmorra"','portao',tr(null,'Dungeon gate'),tr(null,'Send the party and see how the last run went.'),dungeonGateStatus())
+  ];
+  return `<section class="panel village-panel">${landscape('vila')}<div class="ph"><h2>${tr(null,'Village')}</h2><small>${tr(null,'Choose a building.')}</small></div><div class="village">${cards.join('')}</div></section>`;
+}
+</script>
 <script>// Save integrity: schema versioning, migrations, backups and single-writer protection.
 //
 // Two versions are tracked separately:
@@ -2052,8 +2170,8 @@ function vPresetsPanel(lockedRun) {
 //   enemy tables, rewards). It is stamped on the save and on each expedition at departure,
 //   so a run in progress keeps the rules it started with across an update.
 (function (root) {
-  const SAVE_SCHEMA_VERSION = 2;
-  const RULES_VERSION = 1;
+  const SAVE_SCHEMA_VERSION = 3;
+  const RULES_VERSION = 2;
 
   // Rules a pre-versioning expedition ran under. Each value matches what the engine already
   // assumed for a missing field, so stamping it changes nothing for that run; it only stops a
@@ -2099,6 +2217,30 @@ function vPresetsPanel(lockedRun) {
         save.prog = 0;
       }
       if (removedSkills.includes(save.sk)) save.sk = 'frg';
+      return save;
+    },
+    // 2 -> 3: use the professions, recipes and floors that existed at the transition.
+    // Keep these historical thresholds independent of future changes to the live village.
+    save => {
+      const action = typeof save.act === 'string' ? save.act : '';
+      const xp = save.xp || {};
+      const cleared = save.cl || {};
+      const earned = {
+        thurgo: cleared.mina >= 5 || xp.frg > 0 || /^r:(espada|placas|adaga)[123]$/.test(action),
+        hickton: cleared.floresta >= 5 || xp.arc > 0 || /^r:(arco|colete)[123]$/.test(action),
+        sinina: cleared.cripta >= 5 || xp.enc > 0 || xp.runa > 0 || /^r:(cajado|cetro|manto)[123]$/.test(action)
+          || ['brasa', 'resina', 'ectoplasma'].some(key => save.mat?.[key] > 0)
+          || save.gear?.some(item => item?.rune),
+        salvager: cleared.cripta >= 10
+      };
+      save.npc ??= {};
+      for (const [id, unlocked] of Object.entries(earned)) {
+        if (unlocked) save.npc[id] ??= { rescuedAt: finiteOr(save.last, 0) };
+      }
+      save.starter ??= {};
+      for (const hero of save.heroes || []) {
+        if (['guerreiro', 'arqueiro', 'mago', 'clerigo', 'assassino'].includes(hero.cls)) save.starter[hero.cls] = 1;
+      }
       return save;
     }
   ];
@@ -2435,7 +2577,7 @@ const L=sk=>lvOf(S.xp[sk] || 0);
 const add=(o,k,n)=>{o[k]=(o[k]||0)+n};
 const has=o=>Object.entries(o).every(([k,q])=>(S.mat[k]||0)>=q);
 const newH=i=>({id:i,n:HN[i],xp:0,cls:'recruta',cx:{},eq:{arma:null,armadura:null}});
-const fresh=()=>({xp:{frg:0,arc:0,enc:0,runa:0},mat:{},gear:[],uid:1,act:null,prog:0,heroes:[newH(0),newH(1)],attempts:{},best:0,runs:0,dg:null,cl:{},then:'voltar',fast:false,sel:null,seen:{},last:Date.now(),tab:'vila',sk:'frg',lastRun:null});
+const fresh=()=>({saveVersion:SaveSystem.SAVE_SCHEMA_VERSION,xp:{frg:0,arc:0,enc:0,runa:0},mat:{},gear:[],uid:1,act:null,prog:0,heroes:[newH(0),newH(1)],attempts:{},best:0,runs:0,dg:null,cl:{},then:'voltar',fast:false,sel:null,seen:{},npc:{},starter:{},last:Date.now(),tab:'vila',sk:'frg',lastRun:null});
 // The new-game playtest measures from zero, so its first save is empty instead of the showcase.
 function demo(){if(newGamePlaytest)return fresh();const s=fresh();s.xp={frg:xpAt(6)+10,arc:xpAt(4)+5,enc:xpAt(4),runa:0};s.mat={cobre:24,pinho:18,quartzo:10};
   s.gear=[{u:1,b:'espada',t:1},{u:2,b:'placas',t:1},{u:3,b:'arco',t:1},{u:4,b:'cajado',t:1}];s.uid=5;
@@ -2456,6 +2598,37 @@ function mineCheckpoint() {
 function initialGame(){return minePlaytest?mineCheckpoint():demo()}
 
 const gear=u=>S.gear.find(g=>g.u===u);
+function canChooseClass(hero, classId) {
+  return !S.dg && !!hero && CLS.includes(classId) && (hero.cls === 'recruta' || S.respec);
+}
+function confirmHeroClass(hero, classId) {
+  if (!canChooseClass(hero, classId)) return false;
+  const recruit = hero.cls === 'recruta';
+  hero.cls = classId;
+  if (SPECIALIZATIONS.get(hero.specializationId)?.baseClassId !== hero.cls) delete hero.specializationId;
+  for (const slot of ['arma','armadura']) {
+    const item = gear(hero.eq[slot]);
+    if (item && !BASES[item.b].cls.includes(hero.cls)) hero.eq[slot] = null;
+  }
+  const starter = recruit ? grantStarterWeapon(classId) : null;
+  window.playtestTelemetry?.decision('class_confirm');
+  window.playtestTelemetry?.milestone('first_class', { cls: classId });
+  if (!quiet) {
+    toast(starter ? tr(null,`${hero.n} · ${CL[classId].n}. ${iname(starter,1)} added to inventory.`) : hero.n + ' · ' + CL[classId].n);
+    save();
+  }
+  return true;
+}
+function grantStarterWeapon(classId) {
+  if (S.starter[classId]) return null;
+  const compatible = base => base.slot === 'arma' && base.cls.includes(classId);
+  if (S.gear.some(item => compatible(BASES[item.b]) && !owner(item.u))) return null;
+  const base = Object.keys(BASES).find(key => compatible(BASES[key]));
+  if (!base) return null;
+  S.gear.push({u:S.uid++, b:base, t:1});
+  S.starter[classId] = 1;
+  return base;
+}
 const baseWeaponInterval=base=>WEAPON_INTERVALS[base]??UNARMED_INTERVAL;
 const weaponInterval=h=>WEAPON_INTERVALS[gear(h.eq.arma)?.b]??UNARMED_INTERVAL;
 const attackInterval=(h,stats=hs(h),weapon=gear(h.eq.arma))=>(weapon?baseWeaponInterval(weapon.b):UNARMED_INTERVAL)*10/Math.max(1,stats.spd);
@@ -2474,12 +2647,24 @@ const UNL=[4,8,12];const heroCap=()=>2+UNL.filter(f=>S.best>=f).length;
 function syncHeroes(){while(S.heroes.length<Math.min(5,heroCap())){const h=newH(S.heroes.length);S.heroes.push(h);if(!quiet)toast(h.n + tr(' se juntou ao exército, ainda sem classe', ' joined the roster as a recruit'))}}
 
 /* ofícios */
-function cur(){if(!S.act)return null;const[k,id]=S.act.split(':');if(k!=='r')return null;const r=REC.find(x=>x.id===id);return r?{...r,k,n:tr('Criando ', 'Crafting ')+iname(r.b,r.t).toLowerCase()}:null}
+function cur() {
+  if (!S.act) return null;
+  const recipe = REC.find(record => S.act === 'r:' + record.id);
+  return recipe && skillAvailable(recipe.sk)
+    ? {...recipe, k:'r', n:tr('Criando ', 'Crafting ') + iname(recipe.b,recipe.t).toLowerCase()} : null;
+}
+function startCraft(id) {
+  const recipe = REC.find(record => record.id === id);
+  if (!recipe || !skillAvailable(recipe.sk) || L(recipe.sk) < recipe.lvl || !has(recipe.in)) return false;
+  S.act = 'r:' + recipe.id;
+  S.prog = 0;
+  return true;
+}
 function T(){const a=cur();return a?2400*(1-Math.min(.4,(L(a.sk)-a.lvl)*.015)):2400}
 function gainSk(sk,x){const b=L(sk);S.xp[sk]+=x;if(L(sk)>b&&!quiet)toast(SK[sk] + tr(' subiu para o nível ', ' reached level ') + L(sk))}
-function act(){const a=cur();if(!a||a.k!=='r'||!REC.some(r=>r.id===a.id))return false;
+function act(){const a=cur();if(!a)return false;
   if(L(a.sk)<a.lvl||!has(a.in))return false;for(const[k,q]of Object.entries(a.in))S.mat[k]-=q;S.gear.push({u:S.uid++,b:a.b,t:a.t});window.playtestTelemetry?.milestone('first_reward',{source:'craft',offline:quiet});window.playtestTelemetry?.milestone('first_recipe',{offline:quiet});gainSk(a.sk,a.xp);heroDirty=true;return true}
-function step(dt){if(!S.act)return 0;let n=0;S.prog+=dt;while(S.act&&S.prog>=T()){S.prog-=T();if(act())n++;else{stopAction();if(!quiet)toast(tr('Faltam materiais: ofício parado', 'Out of materials. Crafting stopped.'))}}return n}
+function step(dt){if(!S.act)return 0;if(!cur()){stopAction();return 0}let n=0;S.prog+=dt;while(S.act&&S.prog>=T()){S.prog-=T();if(act())n++;else{stopAction();if(!quiet)toast(tr('Faltam materiais: ofício parado', 'Out of materials. Crafting stopped.'))}}return n}
 
 /* masmorra */
 const DUN=[
@@ -2516,23 +2701,50 @@ function send(id, floor, explicit = true) {
   if (!quiet) save();
 }
 
-function stepRun(elapsed) {
+function stepRun(elapsed, endedAt = Date.now(), speed = 1) {
+  const rescues = [];
   while (S.dg && elapsed > 0) {
     const run = S.dg;
     const result = advanceFloor(run, expeditionParty(run), elapsed, true);
-    if (result.outcome === null) return;
-    finish(result.outcome);
+    if (result.outcome === null) break;
+    const clearedAt = Math.round(endedAt - result.remaining / speed);
+    finish(result.outcome, false, clearedAt, rescues);
     elapsed = result.remaining;
   }
+  if (!quiet && rescues.length) toast(rescueNotice(rescues));
 }
-function finish(ok,abort){const R=S.dg,D=dun(R.d),bank={};if(abort)closeWaveReport(R,false);
+function finish(ok, abort, clearedAt = Date.now(), rescues = null) {
+  const R = S.dg, D = dun(R.d), bank = {};
+  if (abort) closeWaveReport(R,false);
   window.playtestTelemetry?.expeditionResult({dungeon:R.d,floor:R.f,outcome:abort?'retreat':ok?'win':'defeat',gameMs:R.t,wave:R.w,offline:quiet});
   if (ok && !abort) add(R.bag, ENCHANTMENTS[D.id].reagent, 1);
-  for(const[k,q]of Object.entries(R.bag)){const v=ok?q:Math.floor(q/2);if(v>0){add(S.mat,k,v);bank[k]=v;S.seen[k]=1}}
-  if(ok&&R.f>cleared(R.d)){S.cl[R.d]=R.f;if(!quiet)toast(`${D.n} · ${tr('Andar','Floor')} ${R.f} ${tr('concluído','cleared')}!`)}
-  if (!abort) add(S.attempts, floorKey(D, R.f), 1);
-  S.best=Object.values(S.cl).reduce((a,b)=>a+b,0);S.runs++;S.lastRun={ok,abort:!!abort,d:R.d,f:R.f,bag:bank,xp:R.xp,wave:R.w,pacing:R.pacing,waveCount:runWaveCount(R),log:R.log.slice()};S.dg=null;syncHeroes();heroDirty=true;if(ok)S.sel={d:R.d,f:Math.min(FLOORS,cleared(R.d)+1)};
-  if(abort||S.then==='voltar'){if(!quiet)save();return;}send(R.d,S.then==='proximo'&&ok?Math.min(FLOORS,R.f+1):R.f,false)}
+  for (const [key, quantity] of Object.entries(R.bag)) {
+    const earned = ok ? quantity : Math.floor(quantity/2);
+    if (earned > 0) { add(S.mat,key,earned); bank[key] = earned; S.seen[key] = 1; }
+  }
+  const firstClear = ok && !abort && R.f > cleared(R.d);
+  const rescuedIds = firstClear ? rescueArtisan(R.d,R.f,clearedAt) : [];
+  if (firstClear) {
+    S.cl[R.d] = R.f;
+    if (!quiet) toast(`${D.n} · ${tr('Andar','Floor')} ${R.f} ${tr('concluído','cleared')}!`);
+  }
+  if (!abort) add(S.attempts, floorKey(D,R.f), 1);
+  S.best = Object.values(S.cl).reduce((a,b)=>a+b,0);
+  S.runs++;
+  S.lastRun = {ok,abort:!!abort,d:R.d,f:R.f,bag:bank,xp:R.xp,wave:R.w,pacing:R.pacing,
+    waveCount:runWaveCount(R),log:R.log.slice(),rescued:rescuedIds};
+  S.dg = null;
+  syncHeroes();
+  heroDirty = true;
+  if (ok) S.sel = {d:R.d,f:Math.min(FLOORS,cleared(R.d)+1)};
+  if (rescues) rescues.push(...rescuedIds);
+  else if (!quiet && rescuedIds.length) toast(rescueNotice(rescuedIds));
+  if (abort || S.then === 'voltar') {
+    if (!quiet) save();
+    return;
+  }
+  send(R.d,S.then==='proximo'&&ok?Math.min(FLOORS,R.f+1):R.f,false);
+}
 document.addEventListener('change',e=>{
   if(e.target.id==='then'){const changed=S.then!==e.target.value;S.then=e.target.value;if(changed)window.playtestTelemetry?.decision('expedition_completion_order');save()}
   if(e.target.id==='fast'){S.fast=e.target.checked;render();save()}
@@ -2558,7 +2770,6 @@ function unitSprite(kind) {
 function landscape(place) {
   return `<img class="pixel-art landscape" src="${artUrl('places',place)}" width="256" height="64" alt="">`;
 }
-const professionPlace = {frg:'forja',arc:'arcoaria',enc:'encantamento',runa:'cripta'};
 const illustratedItems = new Set([
   'cobre','ferro','astralio','pinho','carvalho','ebano','quartzo','ametista','cristal',
   'brasa','resina','ectoplasma','fragmento','semente','nucleo',
@@ -2627,62 +2838,36 @@ function renderTop(){const tot=['frg','arc','enc','runa'].reduce((a,k)=>a+L(k),0
   // The professions screen lives inside the village, so its tab lights Village.
   $('#tabs').innerHTML=[['vila',tr(null,'Village')],['inventario',tr('Inventário', 'Inventory')],['herois',tr('Heróis', 'Heroes')],['masmorra',tr('Masmorra', 'Dungeon')]].map(([k,n])=>`<button class="tab ${S.tab===k||k==='vila'&&S.tab==='oficios'?'on':''}" data-tab="${k}">${n}</button>`).join('')}
 
-/* village (prototype for issue #63): a hub that reorganizes the existing screens; no rule changes */
-const BUILDINGS={forja:{n:tr(null,'Forge'),role:tr(null,'Smithing, Fletching and Arcane Crafting.'),sk:['frg','arc','enc'],place:'forja'},alquimista:{n:tr(null,'Alchemist'),role:tr(null,'Enchanting. Potions will be brewed here.'),sk:['runa'],place:'encantamento'}};
-const buildingOf=sk=>Object.keys(BUILDINGS).find(k=>BUILDINGS[k].sk.includes(sk))||'forja';
-function navigateToBuilding(key){
-  if(!BUILDINGS[key])return;
-  const B=BUILDINGS[key];if(!B.sk.includes(S.sk))S.sk=B.sk[0];
-  S.tab='oficios';render();
+function navigateToBuilding(key, skill = S.sk) {
+  const artisan = artisanOfBuilding(key);
+  if (!artisan || !rescued(artisan.id) || !artisan.skills.length) return false;
+  S.sk = artisan.skills.includes(skill) ? skill : artisan.defaultSkill ?? artisan.skills[0];
+  S.tab = 'oficios';
+  render();
+  return true;
 }
-function navigateToTab(tab){
-  const action=cur();if(tab==='oficios'&&action)S.sk=action.sk;
-  S.tab=tab;render();
+function navigateToTab(tab) {
+  if (tab === 'oficios') {
+    const skill = runeCueRemaining() && skillAvailable('runa') ? 'runa' : cur()?.sk ?? S.sk;
+    if (skillAvailable(skill) && navigateToBuilding(artisanOf(skill).building,skill)) return;
+    tab = 'vila';
+  }
+  S.tab = tab;
+  render();
 }
 function stopAction(){S.act=null;S.prog=0}
-const CHEST_ICON=`<svg class="vc-icon" viewBox="0 0 24 24" aria-hidden="true">${ICON.bau}</svg>`;
-function villageCard(target, art, name, role, status, ruin=false) {
-  const inner=`<span class="vc-art">${art}</span><span class="vc-info"><b>${name}</b><small>${role}</small><span class="vc-status">${status}</span></span>`;
-  return ruin ? `<div class="vc ruin">${inner}</div>` : `<button type="button" class="vc" ${target}>${inner}</button>`;
-}
-function buildingStatus(key) {
-  const a=cur();
-  if (key==='alquimista') {
-    const reagents=Object.keys(REAGENTS).reduce((sum,k)=>sum+(S.mat[k]||0),0);
-    return reagents ? `${reagents} ${reagents===1?tr(null,'reagent ready'):tr(null,'reagents ready')}` : tr(null,'Clear a floor to bring back a reagent.');
-  }
-  return a && buildingOf(a.sk)===key ? a.n : tr(null,'Idle');
-}
-function dungeonGateStatus() {
-  if (S.dg) return `${dun(S.dg.d).n} · ${tr('Andar','Floor')} ${S.dg.f} · ${tr(null,'wave')} ${S.dg.w}/${runWaveCount(S.dg)}`;
-  if (S.lastRun) return `${tr(null,'Party at camp')} · ${S.lastRun.ok?tr('Vitória','Victory'):S.lastRun.abort?tr('Recuo','Retreat'):tr('Derrota','Defeat')}`;
-  return tr(null,'Party at camp');
-}
-function vVila() {
-  const recruits=S.heroes.filter(h=>h.cls==='recruta').length;
-  const materials=Object.values(S.mat).reduce((sum,q)=>sum+Math.max(0,q||0),0);
-  const gate=S.dg?.d||S.sel?.d||'mina';
-  const cards=[
-    ...['forja','alquimista'].map(k=>[k,BUILDINGS[k]]).map(([k,B])=>villageCard(`data-building="${k}"`,landscape(B.place),B.n,B.role,buildingStatus(k))),
-    villageCard('data-tab="herois"',S.heroes.map(h=>unitSprite(h.cls)).join(''),tr(null,'Barracks'),tr(null,'Heroes, classes and parties.'),
-      `${S.heroes.length}/5 ${tr('heróis','heroes')}${recruits?` · ${recruits} ${recruits===1?tr(null,'recruit needs a class'):tr(null,'recruits need a class')}`:''}`),
-    villageCard('data-tab="inventario"',CHEST_ICON,tr(null,'Storehouse'),tr(null,'Equipment and materials.'),
-      `${S.gear.length} ${tr(null,'equipment')} · ${materials} ${tr(null,'materials')}`),
-    villageCard('data-tab="masmorra"',landscape(gate),tr(null,'Dungeon gate'),tr(null,'Send the party and see how the last run went.'),dungeonGateStatus()),
-    villageCard('',landscape('forja'),tr(null,'Salvager'),tr(null,'Breaks surplus equipment into upgrade fragments.'),tr(null,'Ruins. Rescue the Salvager in a dungeon to rebuild.'),true)
-  ];
-  return `<section class="panel"><div class="ph"><h2>${tr(null,'Village')}</h2><small>${tr(null,'Choose a building.')}</small></div><div class="village">${cards.join('')}</div></section>`;
-}
-function vOficios(){const sk=S.sk,a=cur(),bk=buildingOf(sk),B=BUILDINGS[bk];
+
+function vOficios(){const sk=S.sk,a=cur(),artisan=artisanOf(sk);
+  if (!skillAvailable(sk)) return vVila();
   const mats=Object.keys(MAT).concat(Object.keys(RARE),Object.keys(REAGENTS)).filter(k=>S.mat[k]>0);
   let rows='';
   if(sk==='runa')rows=enchantWorkshop();
   else for(let t=1;t<=3;t++){rows+=`<div class="tier">${tr("Nível","Tier")} ${t===1?tr('básico', 'basic'):t===2?tr('avançado', 'advanced'):tr('lendário', 'legendary')}</div><div class="rows">${REC.filter(r=>r.sk===sk&&r.t===t).map(r=>{const lk=L(sk)<r.lvl,on=a&&a.k==='r'&&a.id===r.id,B=BASES[r.b],own=S.gear.filter(g=>g.b===r.b&&g.t===t).length;
     return`<button class="row c-${SKC[sk]} ${on?'on':''}" data-act="${on?'stop':'r:'+r.id}" ${lk||(!on&&!has(r.in))?'disabled':''}><span class="nm item-label">${itemIcon(r.id)}${iname(r.b,t)}</span><span class="mt">${lk?tr('nível ', 'level ')+r.lvl:on?tr('parar', 'stop'):r.xp+' xp'}</span><span class="sub">${B.cls.map(c=>CL[c].n).join(', ')} · ${sfmt(istats(r))}${B.slot==='arma'?' · '+tr('ataque base ','base attack ')+numberLabel(baseWeaponInterval(r.b))+' s':''}</span><span class="sub">${reqH(r.in)}${own?` · ${tr('em estoque','owned')} ${own}`:''}</span>${on?'<i class="bar" id="pb"></i>':''}</button>`}).join('')}</div>`}
-  return`<div class="building-head"><button type="button" class="recruit-link" data-tab="vila">← ${tr(null,'Village')}</button><h2>${B.n}</h2><small>${B.role}</small></div>
+  return`<div class="building-head"><button type="button" class="recruit-link" data-tab="vila">← ${tr(null,'Village')}</button><h2>${artisan.workshop}</h2>${artisanIdentity(artisan)}</div>
   <div class="chips">${mats.length?mats.map(k=>materialChip(k,S.mat[k])).join(''):`<span class="hint">${tr("Sem materiais ainda.", "No materials yet.")}</span>`}</div>
-  <div class="of"><nav class="sknav"><div class="pair"><small>${B.n}</small>${B.sk.map(k=>`<button class="skb c-${SKC[k]} ${S.sk===k?'on':''}" data-sk="${k}">${craftIcon(k)}<span>${SK[k]}</span><b>${L(k)}</b></button>`).join('')}</div></nav>
-  <section class="panel profession-panel c-${SKC[sk]}">${landscape(professionPlace[sk])}<div class="ph"><h2>${craftIcon(sk)}${SK[sk]} ${L(sk)}</h2><small>${Math.floor(S.xp[sk])} xp</small></div><div class="pg" style="margin-bottom:8px"><i style="width:${pct(S.xp[sk])}%"></i></div><p class="hint" style="margin-bottom:10px">${HINT[sk]}</p>${rows}</section></div>`}
+  <div class="of"><nav class="sknav"><div class="pair">${artisan.skills.map(k=>`<button class="skb c-${SKC[k]} ${S.sk===k?'on':''}" data-sk="${k}">${craftIcon(k)}<span>${SK[k]}</span><b>${L(k)}</b></button>`).join('')}</div></nav>
+  <section class="panel profession-panel c-${SKC[sk]}">${landscape(artisan.building)}<div class="ph"><h2>${craftIcon(sk)}${SK[sk]} ${L(sk)}</h2><small>${Math.floor(S.xp[sk])} xp</small></div><div class="pg" style="margin-bottom:8px"><i style="width:${pct(S.xp[sk])}%"></i></div><p class="hint" style="margin-bottom:10px">${HINT[sk]}</p>${rows}</section></div>`}
 function specializationPicker(hero, lockedRun) {
   if (hero.cls !== 'arqueiro') return '';
   const options = [...SPECIALIZATIONS.values()].filter(option => option.baseClassId === hero.cls);
@@ -2868,13 +3053,20 @@ function dungeonDrops(D) {
   const materialGroupText=`${Math.round(LOOT_OWN_GROUP_CHANCE*100)}% ${tr(null,'dungeon group')} · ${Math.round((1-LOOT_OWN_GROUP_CHANCE)*100)}% ${tr(null,'random group (may be the dungeon group)')} · ${tr(null,'same tier')}`;
   const rareStartFloor=Array.from({length:FLOORS},(_,i)=>i+1).find(f=>lvlD(D,f)>=RARE_DROP_MIN_LEVEL);
   const rareDropText=`${Math.round(RARE_DROP_CHANCE*100)}% ${tr(null,'per non-boss kill from floor')} ${rareStartFloor}`;
-  return `<div class="dc-drops"><div><small>${tr(null,'Drops')}</small>${materials}</div><div><small>${tr(null,'Material group')}</small><span>${materialGroupText}</span><small>${tr(null,'Random rare')}</small><span>${rareDropText}</span></div><div><small>${tr(null,'Bosses')}</small>${item(RAREOF[D.id],tr(null,'Kept for later'))}</div><div><small>${tr('Ao concluir','On clear')}</small>${item(ENCHANTMENTS[D.id].reagent)}</div></div>`;
+  const rescueRows = artisansIn(D.id).map(artisan => `<span class="rescue-reward">${tr(null,`Floor ${artisan.floor} · ${artisan.name}`)}${rescued(artisan.id) ? ` <small>${tr(null,'Rescued')}</small>` : ''}</span>`).join('');
+  return `<div class="dc-drops"><div><small>${tr(null,'Drops')}</small>${materials}</div><div><small>${tr(null,'Material group')}</small><span>${materialGroupText}</span><small>${tr(null,'Random rare')}</small><span>${rareDropText}</span></div><div><small>${tr(null,'Bosses')}</small>${item(RAREOF[D.id],tr(null,'Kept for later'))}</div><div><small>${tr('Ao concluir','On clear')}</small>${item(ENCHANTMENTS[D.id].reagent)}</div>${rescueRows ? `<div><small>${tr(null,'Artisan rescues')}</small>${rescueRows}</div>` : ''}</div>`;
 }
 function vMasmorra(){
   if(!S.sel||!dunOpen(dun(S.sel.d))||S.sel.f>cleared(S.sel.d)+1){const D=DUN.filter(dunOpen).find(d=>cleared(d.id)<FLOORS)||DUN[0];S.sel={d:D.id,f:Math.min(FLOORS,cleared(D.id)+1)}}
   const lr=S.lastRun,P=party(),sd=dun(S.sel.d);
-  const dc=D=>{const op=dunOpen(D),here=activeExpeditions().filter(run=>run.d===D.id).map(run=>run.f);return`<div class="dc ${op?'':'lk'} ${here.length?'occupied':''}">${landscape(D.id)}<div class="ph"><h3>${D.n}</h3><small>${op?cleared(D.id)+'/'+FLOORS+tr(' andares', ' floors'):tr('Destrava com ', 'Unlocks after ')+dun(D.req[0]).n+tr(' andar ', ' floor ')+D.req[1]}</small></div>${dungeonPresence(D)}<p class="hint">${D.d} ${tr("Inimigos nível","Enemy levels")} ${D.off+1}–${D.off+FLOORS}.</p>${dungeonDrops(D)}
-    <div class="fls">${Array.from({length:FLOORS},(_,i)=>{const f=i+1,av=op&&f<=cleared(D.id)+1;return`<button class="fl ${f<=cleared(D.id)?'ok':''} ${S.sel.d===D.id&&S.sel.f===f?'sel':''} ${f%5===0?'bs':''} ${here.includes(f)?'here':''}" data-dun="${D.id}" data-fl="${f}" ${av?'':'disabled'} aria-label="${tr("Andar","Floor")} ${f}">${f}</button>`}).join('')}</div></div>`};
+  const dc=D=>{const op=dunOpen(D),here=activeExpeditions().filter(run=>run.d===D.id).map(run=>run.f),rescues=artisansIn(D.id);return`<div class="dc ${op?'':'lk'} ${here.length?'occupied':''}">${landscape(D.id)}<div class="ph"><h3>${D.n}</h3><small>${op?cleared(D.id)+'/'+FLOORS+tr(' andares', ' floors'):tr('Destrava com ', 'Unlocks after ')+dun(D.req[0]).n+tr(' andar ', ' floor ')+D.req[1]}</small></div>${dungeonPresence(D)}<p class="hint">${D.d} ${tr("Inimigos nível","Enemy levels")} ${D.off+1}–${D.off+FLOORS}.</p>${dungeonDrops(D)}
+    <div class="fls">${Array.from({length:FLOORS},(_,i)=>{
+      const f=i+1,av=op&&f<=cleared(D.id)+1,artisan=rescues.find(record=>record.floor===f);
+      const label=artisan
+        ? rescued(artisan.id) ? tr(null,`Floor ${f} · ${artisan.name} rescued`) : tr(null,`Floor ${f} · Rescue ${artisan.name}`)
+        : `${tr('Andar','Floor')} ${f}`;
+      return `<button class="fl ${f<=cleared(D.id)?'ok':''} ${S.sel.d===D.id&&S.sel.f===f?'sel':''} ${f%5===0?'bs':''} ${here.includes(f)?'here':''} ${artisan?'rescue-floor':''}" data-dun="${D.id}" data-fl="${f}" ${av?'':'disabled'} aria-label="${label}">${f}</button>`;
+    }).join('')}</div></div>`};
   const dungeonList = () => `<section class="panel"><div class="ph"><h2>${tr("Masmorras", "Dungeons")}</h2><small>${S.best} ${S.best === 1 ? tr("andar concluído","floor cleared") : tr("andares concluídos","floors cleared")}</small></div>
   <div class="dl">${DUN.map(dc).join('')}</div><p class="hint" style="margin-top:10px">${S.dg?tr(null,'The party is on an expedition. You can pick the next floor now and send it when the party returns.'):tr("Andares marcados embaixo têm chefe. Cada andar concluído libera o próximo.", "Underlined floors have bosses. Clear a floor to unlock the next one.")}</p></section>`;
   if(S.dg)return`<section class="panel active-expedition">${landscape(S.dg.d)}<div id="live">${vLive()}</div><div class="acts">${thenSel()}<button class="btn ghost" data-dg="abort">${tr("Recuar agora (metade do saque)", "Retreat now (keep half the loot)")}</button></div></section>
@@ -2889,11 +3081,13 @@ function vMasmorra(){
     const sizeLabel=Math.min(...sizes)===Math.max(...sizes)?String(sizes[0]):Math.min(...sizes)+'–'+Math.max(...sizes);
     return `<button class="test-floor" data-dun="mina" data-fl="${f}" aria-pressed="${f === S.sel.f}"><b>${tr('Andar','Floor')} ${f}</b><small>${reward}</small>${danger?`<span class="mine-danger"><img src="${artUrl('specializations','perigo-mina')}" width="24" height="24" alt="">${sizeLabel + tr(' inimigos obrigatórios por trecho',' required enemies per segment')}</span>`:''}</button>`;
   }).join('')}</div>` : '';
-  const result = lr?`<section class="expedition-return"><div><h2>${lr.ok?tr('Vitória','Victory'):lr.abort?tr('Recuo','Retreat'):tr('Derrota','Defeat')}</h2>${returnVignette(lr)}</div><div class="note ${lr.ok?'':'bad'}">${lr.ok?`${dun(lr.d).n} · ${tr("Andar","Floor")} ${lr.f} ${tr("concluído","cleared")}.`:`${dun(lr.d).n} · ${tr("Andar","Floor")} ${lr.f}. ${lr.abort?tr("Recuo","Retreat"):tr("Derrota","Defeat")} ${lr.wave?tr("na onda ","on wave ")+lr.wave:""} · ${tr("metade do saque","half the loot")}.`} ${Object.entries(lr.bag).map(([k,q])=>`<span class="item-label">${itemIcon(k)}${q} ${nm(k)}</span>`).join(', ')||tr('Nada', 'None')}${lr.xp?`, +${lr.xp} XP`:''}.</div></section>${battleLog(lr.log,lr)}`:'';
+  const rescueResult = rescueNotice(lr?.rescued ?? []);
+  const result = lr?`<section class="expedition-return"><div><h2>${lr.ok?tr('Vitória','Victory'):lr.abort?tr('Recuo','Retreat'):tr('Derrota','Defeat')}</h2>${returnVignette(lr)}</div><div class="note ${lr.ok?'':'bad'}">${lr.ok?`${dun(lr.d).n} · ${tr("Andar","Floor")} ${lr.f} ${tr("concluído","cleared")}.`:`${dun(lr.d).n} · ${tr("Andar","Floor")} ${lr.f}. ${lr.abort?tr("Recuo","Retreat"):tr("Derrota","Defeat")} ${lr.wave?tr("na onda ","on wave ")+lr.wave:""} · ${tr("metade do saque","half the loot")}.`} ${Object.entries(lr.bag).map(([k,q])=>`<span class="item-label">${itemIcon(k)}${q} ${nm(k)}</span>`).join(', ')||tr('Nada', 'None')}${lr.xp?`, +${lr.xp} XP`:''}.${rescueResult ? `<p class="rescue-result">${rescueResult}</p>` : ''}</div></section>${battleLog(lr.log,lr)}`:'';
   const destinations = dungeonList();
   const departure = `<section class="panel"><div class="ph"><h2>${tr("Enviar o grupo", "Send the party")}</h2><small>${sd.n} · ${tr("andar","floor")} ${S.sel.f}</small></div>
   ${choice}${dispatchOptions()}
-  <div class="reagent-preview">${itemIcon(ENCHANTMENTS[sd.id].reagent)}<span>${tr('Ao concluir','On clear')} · +1 ${ENCHANTMENTS[sd.id].material}<small>${ENCHANTMENTS[sd.id].rune} · ${sfmt(ENCHANTMENTS[sd.id].stats)}</small></span><button class="recruit-link" data-runes="open">${SK.runa}</button></div>
+  <div class="reagent-preview">${itemIcon(ENCHANTMENTS[sd.id].reagent)}<span>${tr('Ao concluir','On clear')} · +1 ${ENCHANTMENTS[sd.id].material}<small>${ENCHANTMENTS[sd.id].rune} · ${sfmt(ENCHANTMENTS[sd.id].stats)}</small></span>${skillAvailable('runa') ? `<button class="recruit-link" data-runes="open">${SK.runa}</button>`
+    : `<small>${tr(null,`Rescue ${artisanOf('runa').name} to unlock enchanting.`)}</small>`}</div>
   ${typeof presetQuickBar==='function'?presetQuickBar():''}
   <div class="form"><div class="side"><h3>${tr("Frente", "Front line")}</h3>${row('f')||`<p class="hint">${tr("Ninguém na frente: os inimigos vão direto na retaguarda.", "No front line. Enemies can attack the back line.")}</p>`}</div><div class="side"><h3>${tr("Retaguarda", "Back line")}</h3>${row('b')||`<p class="hint">${tr("Vazia.", "Empty.")}</p>`}</div></div>
   <p class="hint" style="margin-bottom:12px">${tr("Oito trechos ativos em 10 minutos. Cada trecho tem um objetivo obrigatório; ao vencê-lo, reforços mantêm a luta até o próximo marco. Há recuperação breve entre trechos. Nos andares de chefe (5 e 10), o chefe aparece uma vez no último trecho. Na derrota, o grupo volta com metade do saque.", "Eight active segments across 10 minutes. Each segment has a required objective; clearing it brings reinforcements to keep the fight active until the next checkpoint. The party recovers briefly between segments. On boss floors (5 and 10), the boss appears once in the final segment. Defeat returns half the loot.")}</p>
@@ -2902,7 +3096,7 @@ function vMasmorra(){
   <p class="hint" style="margin-top:10px">${tr("Golens e espectros pedem magos. Morcegos pedem arqueiros. Xamãs ignoram a linha da frente e batem com magia.", "Mages handle golems and wraiths. Archers target evasive bats. Shamans can strike either row with magic.")}</p></section>`;
   return result + '<div class="split">' + (checkpoint ? departure + destinations : destinations + departure) + '</div>';
 }
-function render(){renderTop();activityCards();$('#view').innerHTML=S.tab==='vila'?vVila():S.tab==='oficios'?vOficios():S.tab==='inventario'&&typeof vInventario==='function'?vInventario():S.tab==='herois'?vHerois():vMasmorra();heroDirty=false;
+function render(){if(S.tab==='oficios'&&!skillAvailable(S.sk))S.tab='vila';renderTop();activityCards();$('#view').innerHTML=S.tab==='vila'?vVila():S.tab==='oficios'?vOficios():S.tab==='inventario'&&typeof vInventario==='function'?vInventario():S.tab==='herois'?vHerois():vMasmorra();heroDirty=false;
   if(equipmentMenu&&equipmentMenuFocus){const f=equipmentMenuFocus,selector=f.kind==='select'?`[data-eq-select="${f.value}"]`:f.kind==='remove'?`[data-eq-remove]`:`[data-eq-cancel="${f.value}"]`;$(selector)?.focus?.()}}
 
 const saveStore=SaveSystem.createStore({storage:localStorage,key:saveKey,
@@ -2942,13 +3136,16 @@ function catchUp(now){
   const el=SaveSystem.offlineElapsed(S,now);SaveSystem.markClock(S,now);
   if(el===0)return;
   const m0={...S.mat},b0=S.best,off=Math.min(el,8*3600e3);
-  try{SaveSystem.applyAtomically(()=>S,v=>{S=v},()=>{quiet=true;step(off);if(S.dg)stepRun(off)})}
+  const npcBefore = new Set(Object.keys(S.npc));
+  try{SaveSystem.applyAtomically(()=>S,v=>{S=v},()=>{quiet=true;step(off);if(S.dg)stepRun(off,now-el+off)})}
   catch(e){console.error(e);saveStore.notify('offline-failed');return}
   finally{quiet=false}
   window.playtestTelemetry?.offlineApplied(el,off);
   const g=Object.keys(S.mat).filter(k=>(S.mat[k]||0)!==(m0[k]||0)).map(k=>{const x=(S.mat[k]||0)-(m0[k]||0);return(x>0?'+':'')+x+' '+nm(k)});
   if(S.best>b0)g.unshift(`${S.best-b0} ${tr("andar(es) concluído(s)","floor(s) cleared")}`);
-  if(el>5000&&g.length)setTimeout(()=>toast(`${tr("Tempo fora","Time away")} · ${Math.round(off/60000)} min · ${g.join(', ')}`),300);
+  const rescues = rescueNotice(Object.keys(S.npc).filter(id => !npcBefore.has(id)));
+  if(rescues)g.push(rescues);
+  if((el>5000||rescues)&&g.length)setTimeout(()=>toast(`${tr("Tempo fora","Time away")} · ${Math.round(off/60000)} min · ${g.join(', ')}`),300);
 }
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.disabled)return;const d=b.dataset;
   if(saveStore.suspended){toast(saveNoticeText('other-session'));return}
@@ -2963,7 +3160,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
     if (hero.eq[slot] !== previousEquipment) window.playtestTelemetry?.decision('equipment_change');
     if (hero.eq[slot] != null && hero.eq[slot] !== previousEquipment) window.playtestTelemetry?.milestone('first_equip',{slot});
     closeEquipmentMenu();equipmentMenuFocus=null;save();render();$(`[data-eq-open][data-h="${hero.id}"][data-eq-open="${slot}"]`)?.focus?.();return}
-  if(d.runes){S.tab='oficios';S.sk='runa';render();return}
+  if(d.runes){navigateToBuilding(artisanOf('runa').building,'runa');return}
   if(d.enchant){if(enchantWeapon(Number(d.weapon),d.enchant)){window.playtestTelemetry?.decision('successful_enchant');render()}return}
   if(d.invTab&&typeof invState==='function'){invState().invTab=d.invTab;save();render();return}
   if(d.invReorder&&typeof invState==='function'){invReorder=!invReorder;render();return}
@@ -2974,10 +3171,10 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
   if(d.presetDel&&typeof deletePreset==='function'){if(!S.dg&&deletePreset(d.presetDel)){window.playtestTelemetry?.decision('party_preset_change');render()}return}
   if(d.presetHero&&typeof togglePresetHero==='function'){if(!S.dg&&togglePresetHero(d.presetId,d.presetHero)){window.playtestTelemetry?.decision('party_preset_change');render()}return}
   if(d.browse){browseDungeons=!browseDungeons;render();$('[data-browse]')?.focus?.();return}
-  if(d.building&&BUILDINGS[d.building]){navigateToBuilding(d.building);return}
+  if(d.building){navigateToBuilding(d.building);return}
   if(d.tab){if(equipmentMenu){closeEquipmentMenu();equipmentMenuFocus=null}navigateToTab(d.tab);return}
-  if(d.sk){S.sk=d.sk;render();return}
-  if(d.act){if(d.act==='stop')stopAction();else{const [kind,id,...extra]=String(d.act).split(':');const recipe=kind==='r'&&!extra.length?REC.find(r=>r.id===id):null;if(!recipe)return;S.act=d.act;S.prog=0}window.playtestTelemetry?.decision('profession_start_or_stop');save();render();return}
+  if(d.sk){if(skillAvailable(d.sk)&&artisanOf(d.sk)===artisanOf(S.sk)){S.sk=d.sk;render()}return}
+  if(d.act){if(d.act==='stop')stopAction();else if(!d.act.startsWith('r:')||!startCraft(d.act.slice(2)))return;window.playtestTelemetry?.decision('profession_start_or_stop');save();render();return}
   if(d.specPreview){
     pendingSpecialization={heroId:Number(d.h),id:d.specPreview};
     render();
@@ -3002,7 +3199,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
   }
   if (d.cls) {
     const hero = S.heroes.find(h => h.id === Number(d.h));
-    if (S.dg || !hero || !CLS.includes(d.cls) || (hero.cls !== 'recruta' && !S.respec)) return;
+    if (!canChooseClass(hero, d.cls)) return;
     const choice = hero.id + ':' + d.cls;
     if (S.pend !== choice) {
       S.pend = choice;
@@ -3011,16 +3208,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
     }
     S.pend = null;
     if(equipmentMenu?.heroId===hero.id){closeEquipmentMenu();equipmentMenuFocus=null}
-    hero.cls = d.cls;
-    window.playtestTelemetry?.decision('class_confirm');
-    window.playtestTelemetry?.milestone('first_class', { cls: d.cls });
-    if (SPECIALIZATIONS.get(hero.specializationId)?.baseClassId !== hero.cls) delete hero.specializationId;
-    for (const slot of ['arma','armadura']) {
-      const item = gear(hero.eq[slot]);
-      if (item && !BASES[item.b].cls.includes(hero.cls)) hero.eq[slot] = null;
-    }
-    toast(hero.n + ' · ' + CL[d.cls].n);
-    save();
+    confirmHeroClass(hero,d.cls);
     render();
     return;
   }
@@ -3112,7 +3300,7 @@ function start(d){S=d&&d.heroes&&d.cl?SaveSystem.migrate(d,{defaults:fresh,initi
   window.addEventListener('pageshow',()=>{if(!document.hidden)resume()});
   setInterval(()=>{if(paused||document.hidden||saveStore.suspended)return;const now=Date.now(),dt=Math.min(5000,Math.max(0,now-prev));prev=now;SaveSystem.markClock(S,now);
     const previousAct=S.act,n=step(dt),had=S.dg,previousFight=had?.fight,previousWave=had?.w;let re=false;
-    if(S.dg)stepRun(dt*(S.fast?20:1));
+    if(S.dg)stepRun(dt*(S.fast?20:1),now,S.fast?20:1);
     if(had!==S.dg)re=true;
     if((n>0||S.act!==previousAct)&&(S.tab==='oficios'||S.tab==='vila'))re=true;
     if((S.tab==='vila'||S.tab==='masmorra'&&browseDungeons)&&previousWave!==S.dg?.w)re=true;
