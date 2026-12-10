@@ -21,7 +21,14 @@ h1{font-size:clamp(32px,5vw,46px)}h2{font-size:22px}h3{font-size:17px;font-weigh
 .top p{margin:6px 0 0;color:var(--mute);max-width:60ch}
 .kpis{display:flex;gap:18px;flex-wrap:wrap}
 .kpi b{display:block;font:800 26px "Nunito Sans",sans-serif}.kpi span{color:var(--mute);font-size:13px}
-.status{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;background:var(--bg);padding:8px 0}
+.status{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"craft dungeon" "artisan artisan";gap:8px;background:var(--bg);padding:8px 0}
+#craft-status{grid-area:craft}.status>[data-tab="masmorra"]{grid-area:dungeon}
+#craft-status[hidden]{display:none}.artisan-activities{grid-area:artisan;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px}.artisan-activities:empty{display:none}
+.artisan-activity{display:flex;align-items:center;gap:9px;min-height:52px;padding:5px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:inherit;text-align:left;font:inherit;cursor:pointer}
+.artisan-activity:focus-visible,.queue-slot button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.artisan-activity-portrait .artisan-portrait-frame,.artisan-activity-portrait .artisan-portrait{display:block;width:36px;height:36px}
+.artisan-activity-info{display:grid;flex:1;line-height:1.2}.artisan-activity-info small{color:var(--mute)}
+.artisan-activity-info .pg{height:3px;margin-top:4px}
 .st{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:14px;cursor:pointer;text-align:left;color:inherit;font-family:inherit}
 .st small{color:var(--mute);display:block;font-size:13px}
 .st .pg{height:3px;margin-top:4px}
@@ -61,6 +68,7 @@ h1{font-size:clamp(32px,5vw,46px)}h2{font-size:22px}h3{font-size:17px;font-weigh
 @keyframes advance-stance { 0%,45%,100% { transform:translate(0,0); } 62% { transform:translate(5px,-2px); } 78% { transform:translate(2px,0); } }
 .camp .camp-right { left:auto; right:2px; transform:scaleX(-1); }
 @media (max-width:600px) {
+  .status{grid-template-columns:minmax(0,1fr);grid-template-areas:"craft" "dungeon" "artisan"}
   .st { min-height:48px; }
   .activity-scene { width:94px; height:37px; }
   .figures img { width:24px; height:24px; }
@@ -72,6 +80,21 @@ h1{font-size:clamp(32px,5vw,46px)}h2{font-size:22px}h3{font-size:17px;font-weigh
 .weapon-choice { display:grid; gap:4px; font-weight:700; }
 .weapon-choice select { width:100%; }
 .rune-help { margin:10px 0; }
+.workshop-queues{margin:12px 0 16px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.workshop-queues .ph{margin-bottom:8px}.queue-slots{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:8px}
+.queue-slot{display:grid;align-content:start;gap:7px;min-height:82px;padding:9px;border:1px solid var(--line);border-radius:7px;background:var(--panel2)}
+.queue-slot-title{display:flex;justify-content:space-between;align-items:center;gap:6px}.queue-slot-title b{display:flex;align-items:center;gap:5px;overflow-wrap:anywhere}.queue-slot-title>span,.queue-slot>span:not(.queue-progress){font-size:13px;color:var(--mute)}
+.queue-slot .item-icon{width:24px;height:24px}.queue-slot.locked{opacity:.65;border-style:dashed}
+.queue-progress{height:4px;overflow:hidden;border-radius:3px;background:var(--bg)}.queue-progress-fill{display:block;height:100%;background:var(--c,var(--tc))}
+.queue-slot .queue-stop{min-height:44px;justify-self:start;padding:8px 14px}
+.queue-picker{display:flex;flex-wrap:wrap;align-items:end;gap:8px;padding:8px 0 2px}.queue-picker label{display:grid;gap:2px;flex:1 1 92px;font-size:13px;color:var(--mute)}
+.queue-picker select{width:100%;min-height:44px;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);font:inherit}
+.queue-picker .queue-start{min-height:44px;flex:1 1 80px}.queue-shortage{flex:1 0 100%;color:var(--mute);font-size:13px}
+.queue-recipe{padding:0}.queue-recipe-button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:center;width:100%;min-height:44px;padding:9px 12px;text-align:left;color:inherit;background:transparent;border:0;font:inherit;cursor:pointer}
+.queue-recipe-button:hover:not(:disabled){background:color-mix(in srgb,var(--c) 8%,transparent)}
+.queue-recipe-button:focus-visible{outline:2px solid var(--ink);outline-offset:-3px;border-radius:8px}
+.queue-recipe-button:disabled{opacity:.55;cursor:not-allowed}.queue-recipe-button .nm{font-weight:800}.queue-recipe-button .mt{font-size:13px;color:var(--mute);white-space:nowrap}
+.queue-recipe-button .sub{grid-column:1/-1;display:block;font-size:13px;color:var(--mute)}
 .rune-grid { display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); }
 .rune-recipe { display:grid; grid-template-columns:32px 1fr; align-content:start; align-items:center; gap:7px; padding:12px; border-radius:7px; background:var(--bg); border-top:2px solid var(--c); }
 .rune-recipe .item-icon { width:32px; height:32px; }
@@ -570,6 +593,7 @@ details summary{cursor:pointer;color:var(--mute);font-size:14px}
   </header>
   <div class="status" id="status">
     <button class="st" id="craft-status" data-tab="oficios"><span id="craft-scene" class="activity-scene" aria-hidden="true"></span><span class="activity-info"><small id="craft-label"></small><span id="craft-caption"></span><span class="pg"><i id="spb"></i></span></span></button>
+    <div id="artisan-activities" class="artisan-activities" aria-live="polite"></div>
     <button class="st c-tc" data-tab="masmorra"><span id="party-scene" class="activity-scene" aria-hidden="true"></span><span class="activity-info"><small id="dungeon-label"></small><span id="dungeon-caption"></span><span class="pg"><i id="dpb"></i></span></span></button>
   </div>
   <div class="navigation"><nav class="tabs" id="tabs"></nav><select id="language" aria-label="Idioma / Language"><option value="pt-BR">Português</option><option value="en">English</option></select></div>
@@ -735,10 +759,15 @@ function activityPortrait(kind, unit) {
 }
 
 function activityCards(updateParty = true) {
-  const action = cur(), run = S.dg;
+  const run = S.dg;
   const enchanting = skillAvailable('runa') && runeCueUntil > Date.now();
+  const activeQueue = Object.values(ARTISANS).flatMap(artisan=>(S.queues?.[artisan.building]||[]).map(queue=>({artisan,queue,recipe:queue?.rec&&REC.find(item=>item.id===queue.rec)}))).find(entry=>entry.recipe&&entry.queue.left!==0);
+  const action = activeQueue?.recipe ? {sk:activeQueue.recipe.sk,n:iname(activeQueue.recipe.b,activeQueue.recipe.t)} : null;
   const craft = $('#craft-status');
   const visibleSkill = enchanting ? 'runa' : action?.sk;
+  craft.hidden=!!activeQueue&&!enchanting;
+  if (activeQueue&&!enchanting) { craft.dataset.building=activeQueue.artisan.building; craft.dataset.workshopSkill=activeQueue.recipe.sk; }
+  else { delete craft.dataset.building; delete craft.dataset.workshopSkill; }
   craft.dataset.tab = visibleSkill || skillAvailable(S.sk) ? 'oficios' : 'vila';
   craft.className = 'st c-' + (visibleSkill ? SKC[visibleSkill] : 'tc');
   $('#craft-caption').textContent = enchanting
@@ -750,6 +779,18 @@ function activityCards(updateParty = true) {
       ? sceneStrip(activityStrip[action.sk], 'profession' + (action.sk === 'enc' ? ' arcane' : ''))
       : sceneStrip('bancada','');
   });
+  const activeArtisans=[];
+  const artisanCards = Object.values(ARTISANS).filter(artisan=>artisan.skills.length).flatMap(artisan=>{
+    const queues=S.queues?.[artisan.building]||[], busy=queues.map((queue,index)=>({queue,index})).filter(({queue})=>queue?.rec&&queue.left!==0);
+    if (!busy.length) return [];
+    const count=queueCount(artisan.building);
+    activeArtisans.push(`${artisan.building}:${busy.map(({index,queue})=>`${index}-${queue.rec}`).join(',')}:${count}`);
+    const first=busy[0], recipe=REC.find(item=>item.id===first.queue.rec);
+    const percent=recipe?Math.max(0,Math.min(100,(first.queue.prog||0)/craftDurationAtLevel(buildingLevel(artisan.building))*100)):0;
+    const busyLabel=busy.length===1&&count===1?tr(null,'1 of 1 queue busy'):tr(null,`${busy.length} of ${count} queues busy`);
+    return [`<button type="button" class="artisan-activity c-${SKC[recipe?.sk||artisan.skills[0]]}" data-building="${artisan.building}" data-workshop-skill="${recipe?.sk||artisan.defaultSkill||artisan.skills[0]}"><span class="artisan-activity-portrait">${artisanPortrait(artisan)}</span><span class="artisan-activity-info"><b>${artisan.name}</b><small>${busyLabel}</small><span class="pg"><i data-queue-progress="${artisan.building}:${first.index}" style="width:${percent}%"></i></span></span></button>`];
+  }).join('');
+  statusArt('#artisan-activities',activeArtisans.join('|'),()=>artisanCards);
   if (!updateParty) return;
   const result = S.lastRun;
   const outcome = !run && result ? (result.abort ? tr('Recuo','Retreat') : result.ok ? tr('Vitória','Victory') : tr('Derrota','Defeat')) : '';
@@ -2092,6 +2133,7 @@ const BUILDING_LEVELS = {
   }
 };
 const buildingLevel = key => Math.max(1, Math.min(BUILDING_LEVELS.maxLevel, Number(S.bld?.[key]) || 1));
+const queueCapacityAtLevel = level => Math.max(...Object.keys(BUILDING_LEVELS.queuesAt).map(Number).filter(at=>at<=level).map(at=>BUILDING_LEVELS.queuesAt[at]));
 function tierUnlocked(key, tier) {
   const level = buildingLevel(key);
   return tier === 1 || level >= (BUILDING_LEVELS.tierAtLevel[tier] || Infinity);
@@ -2107,16 +2149,46 @@ function upgradeCost(key) {
 function upgradeBuilding(key) {
   const artisan = artisanOfBuilding(key), cost = upgradeCost(key);
   if (!artisan || !rescued(artisan.id) || !cost || !has(cost)) return false;
-  const oldDuration = typeof craftDuration === 'function' ? craftDuration() : BUILDING_LEVELS.craftMs;
+  const oldDuration = craftDurationAtLevel(buildingLevel(key));
   for (const [material, quantity] of Object.entries(cost)) S.mat[material] -= quantity;
   S.bld ??= {};
   S.bld[key] = buildingLevel(key) + 1;
-  if (S.act && artisan.skills.includes(cur()?.sk)) {
-    const newDuration = craftDuration();
-    S.prog = Math.min(newDuration - Number.EPSILON, S.prog / oldDuration * newDuration);
-  }
+  const newDuration = craftDurationAtLevel(buildingLevel(key));
+  S.queues ??= {};
+  S.queues[key] ??= Array(queueCapacityAtLevel(buildingLevel(key)-1)).fill(null);
+  const oldQueues = S.queues[key];
+  for (const queue of oldQueues) if (queue?.rec && queue.left !== 0)
+    queue.prog = Math.min(newDuration - Number.EPSILON, Math.max(0, Number(queue.prog) || 0) / oldDuration * newDuration);
+  S.queues[key] = Array.from({length:queueCapacityAtLevel(buildingLevel(key))},(_,index)=>oldQueues[index] || null);
   window.playtestTelemetry?.decision('building_upgrade');
   return true;
+}
+
+function queueRecipePicker(recipe) {
+  const building = artisanOf(recipe.sk)?.building;
+  const capacity = building ? queueCount(building) : 1;
+  const queues = building ? (S.queues?.[building] || []) : [];
+  const emptySlots = Array.from({length:capacity},(_,index)=>index).filter(index=>!queues[index]?.rec||queues[index].left===0);
+  const rememberedTarget=typeof pendingQueueTarget==='number'?pendingQueueTarget:null;
+  const firstEmpty=emptySlots.includes(rememberedTarget)?rememberedTarget:emptySlots[0];
+  const rememberedAmount=typeof pendingQueueAmount==='number'?pendingQueueAmount:1;
+  const missing=Object.entries(recipe.in||{}).filter(([material,quantity])=>(S.mat[material]||0)<quantity).map(([material,quantity])=>`${quantity-(S.mat[material]||0)} ${nm(material)}`);
+  const canStart=emptySlots.length&&!missing.length;
+  return `<div class="queue-picker"><label>${tr(null,'Craft count')}<select data-queue-amount aria-label="${tr(null,'Craft count')}"><option value="1" ${rememberedAmount===1?'selected':''}>1</option><option value="5" ${rememberedAmount===5?'selected':''}>5</option><option value="10" ${rememberedAmount===10?'selected':''}>10</option><option value="-1" ${rememberedAmount===-1?'selected':''}>${tr(null,'Keep crafting')}</option></select></label><label>${tr(null,'Queue slot')}<select data-queue-target aria-label="${tr(null,'Queue slot')}" ${emptySlots.length?'':'disabled'}>${emptySlots.length?emptySlots.map(index=>`<option value="${index}" ${index===firstEmpty?'selected':''}>${tr(null,'Slot')} ${index+1}</option>`).join(''):`<option value="">${tr(null,'No empty slots')}</option>`}</select></label><button type="button" class="btn queue-start" data-queue-action="start" data-queue-recipe="${recipe.id}" data-recipe="${recipe.id}" data-building="${building || ''}" ${canStart?'':'disabled'}>${tr(null,'Start')}</button>${missing.length?`<small class="queue-shortage">${tr(null,'Missing materials')}: ${missing.join(', ')}</small>`:!emptySlots.length?`<small class="queue-shortage">${tr(null,'All queue slots are busy.')}</small>`:''}</div>`;
+}
+
+function workshopQueuesView(building) {
+  const capacity = queueCount(building), artisan = artisanOfBuilding(building);
+  const queues = S.queues?.[building] || [];
+  const slots = Array.from({length:3},(_,index)=>{
+    const queue=queues[index];
+    if (index>=capacity) { const requiredLevel=index===1?3:5; return `<div class="queue-slot locked"><b>${tr(null,'Slot')} ${index+1}</b><span>${tr(null,`${artisan.workshop} level ${requiredLevel} required to unlock this slot.`)}</span></div>`; }
+    if (!queue?.rec || queue.left===0) return `<div class="queue-slot empty"><b>${tr(null,'Slot')} ${index+1}</b><span>${tr(null,'Empty queue. Choose a recipe below.')}</span></div>`;
+    const recipe=REC.find(item=>item.id===queue.rec), name=recipe?iname(recipe.b,recipe.t):queue.rec;
+    const left=queue.left<0?tr(null,'Keep crafting'):tr(null,`${queue.left} remaining`);
+    return `<div class="queue-slot busy"><div class="queue-slot-title"><b><span class="queue-slot-name">${tr(null,'Slot')} ${index+1} · ${itemIcon(queue.rec)}${name}</span></b><span>${left}</span></div><span class="queue-progress"><i class="queue-progress-fill" data-queue-progress="${building}:${index}" style="width:${Math.max(0,Math.min(100,(queue.prog||0)/craftDurationAtLevel(buildingLevel(building))*100))}%"></i></span><button type="button" class="btn ghost queue-stop" data-queue-action="stop" data-queue-building="${building}" data-queue-index="${index}">${tr(null,'Stop')}</button></div>`;
+  }).join('');
+  return `<section class="workshop-queues"><div class="ph"><h3>${tr(null,'Workshop queues')}</h3><small>${tr(null,'Choose a recipe below to fill a slot.')}</small></div><div class="queue-slots">${slots}</div></section>`;
 }
 
 const rescued = id => Object.hasOwn(S.npc, id);
@@ -2170,8 +2242,14 @@ function villageCard(target, place, name, role, status) {
 }
 
 function artisanStatus(artisan) {
-  const action = cur();
-  if (action && artisan.skills.includes(action.sk)) return action.n;
+  if (artisan.skills.length && typeof queueCount === 'function' && artisan.building !== 'desmanche') {
+    const queues = S.queues?.[artisan.building] || [];
+    const busy = queues.filter(queue=>queue?.rec&&queue.left!==0).length, total=queueCount(artisan.building);
+    const queueStatus=tr(null,busy===1&&total===1?'1 of 1 queue busy':`${busy} of ${total} queues busy`);
+    if (!artisan.skills.includes('runa')) return queueStatus;
+    const reagents = Object.keys(REAGENTS).reduce((sum, key) => sum + (S.mat[key] || 0), 0);
+    return queueStatus + (reagents ? ` · ${reagents} ${tr(null,'reagents ready')}` : ` · ${tr(null,'Clear a floor to bring back a reagent.')}`);
+  }
   if (artisan.skills.includes('runa')) {
     const reagents = Object.keys(REAGENTS).reduce((sum, key) => sum + (S.mat[key] || 0), 0);
     if (reagents) return reagents === 1 ? tr(null,'1 reagent ready') : tr(null,`${reagents} reagents ready`);
@@ -2221,10 +2299,11 @@ function vVila() {
 //   enemy tables, rewards). It is stamped on the save and on each expedition at departure,
 //   so a run in progress keeps the rules it started with across an update.
 (function (root) {
-  const SAVE_SCHEMA_VERSION = 4;
-  const RULES_VERSION = 3;
+  const SAVE_SCHEMA_VERSION = 5;
+  const RULES_VERSION = 4;
   const BUILDINGS = ['forja', 'arcoaria', 'alquimista'];
   const MAX_BUILDING_LEVEL = 5;
+  const queueCapacity = level => 1 + Number(level >= 3) + Number(level >= 5);
 
   // Rules a pre-versioning expedition ran under. Each value matches what the engine already
   // assumed for a missing field, so stamping it changes nothing for that run; it only stops a
@@ -2308,6 +2387,20 @@ function vVila() {
       };
       delete save.xp;
       return save;
+    },
+    // 4 -> 5: transfer the version-4 recipe to the first slot of its workshop.
+    save => {
+      save.queues = Object.fromEntries(BUILDINGS.map(key => [key, Array(queueCapacity(save.bld[key])).fill(null)]));
+      const action = typeof save.act === 'string' ? save.act : '';
+      const workshop = /^r:(espada|placas|adaga)[123]$/.test(action) ? 'forja'
+        : /^r:(arco|colete)[123]$/.test(action) ? 'arcoaria'
+        : /^r:(cajado|cetro|manto)[123]$/.test(action) ? 'alquimista' : null;
+      if (workshop) {
+        save.queues[workshop][0] = { rec: action.slice(2), left: -1, prog: Math.max(0, finiteOr(save.prog, 0)) };
+      }
+      delete save.act;
+      delete save.prog;
+      return save;
     }
   ];
 
@@ -2326,6 +2419,13 @@ function vVila() {
       })) throw new Error('Save has invalid workshop levels');
       if ('xp' in save) throw new Error('Save has retired profession XP');
     }
+    if (version >= 5 && (!isObject(save.queues) || BUILDINGS.some(key => {
+      const slots = save.queues[key];
+      return !Array.isArray(slots) || slots.length !== queueCapacity(save.bld[key]) || slots.some(item =>
+        item !== null && (!isObject(item) || typeof item.rec !== 'string' || !item.rec
+          || !Number.isInteger(item.left) || (item.left !== -1 && item.left < 1)
+          || !Number.isFinite(item.prog) || item.prog < 0));
+    }))) throw new Error('Save has invalid workshop queues');
     const heroIds = new Set();
     for (const hero of save.heroes) {
       if (!isObject(hero) || !Number.isInteger(hero.id) || heroIds.has(hero.id)) throw new Error('Save has an invalid hero ID');
@@ -2537,7 +2637,7 @@ function vVila() {
     const version = Number(headerVersion);
     if (version > SAVE_SCHEMA_VERSION) fail('IMPORT_TOO_NEW', 'Save code is from a newer build');
     // Older codes could wrap an unversioned save in a versioned envelope.
-    if ((version === SAVE_SCHEMA_VERSION || payload.saveVersion === SAVE_SCHEMA_VERSION) &&
+    if ((version >= 4 || payload.saveVersion >= 4 || payload.save.saveVersion >= 4) &&
         (version !== payload.save.saveVersion || version !== payload.saveVersion)) {
       fail('IMPORT_INVALID', 'Save code versions do not match');
     }
@@ -2550,7 +2650,7 @@ function vVila() {
   }
 
   const api = {
-    SAVE_SCHEMA_VERSION, RULES_VERSION, LEGACY_RUN_RULES, MIGRATIONS,
+    SAVE_SCHEMA_VERSION, RULES_VERSION, LEGACY_RUN_RULES, MIGRATIONS, queueCapacity,
     migrate, validate, normalize, encodeExport, decodeExport, crc32, pinRunRules, offlineElapsed, markClock, applyAtomically, createStore
   };
   root.SaveSystem = api;
@@ -2650,6 +2750,7 @@ function istats(item) {
 }
 const sfmt=st=>Object.entries(st).map(([k,v])=>`+${v} ${SNS[k]}`).join(', ');
 let S,quiet=false,heroDirty=false,pendingSpecialization=null;
+let pendingQueueRecipe=null,pendingQueueAmount=1,pendingQueueTarget=null;
 let equipmentMenu=null;
 let equipmentHistoryOpen=false, equipmentMenuFocus=null;
 function closeEquipmentMenu() {
@@ -2661,7 +2762,7 @@ function closeEquipmentMenu() {
 const add=(o,k,n)=>{o[k]=(o[k]||0)+n};
 const has=o=>Object.entries(o).every(([k,q])=>(S.mat[k]||0)>=q);
 const newH=i=>({id:i,n:HN[i],xp:0,cls:'recruta',cx:{},eq:{arma:null,armadura:null}});
-const fresh=()=>({saveVersion:SaveSystem.SAVE_SCHEMA_VERSION,bld:{forja:1,arcoaria:1,alquimista:1},mat:{},gear:[],uid:1,act:null,prog:0,heroes:[newH(0),newH(1)],attempts:{},best:0,runs:0,dg:null,cl:{},then:'voltar',fast:false,sel:null,seen:{},npc:{},starter:{},last:Date.now(),tab:'vila',sk:'frg',lastRun:null});
+const fresh=()=>({saveVersion:SaveSystem.SAVE_SCHEMA_VERSION,bld:{forja:1,arcoaria:1,alquimista:1},mat:{},gear:[],uid:1,queues:{forja:[null],arcoaria:[null],alquimista:[null]},heroes:[newH(0),newH(1)],attempts:{},best:0,runs:0,dg:null,cl:{},then:'voltar',fast:false,sel:null,seen:{},npc:{},starter:{},last:Date.now(),tab:'vila',sk:'frg',lastRun:null});
 // The new-game playtest measures from zero, so its first save is empty instead of the showcase.
 function demo(){if(newGamePlaytest)return fresh();const s=fresh();s.mat={cobre:24,pinho:18,quartzo:10};
   s.gear=[{u:1,b:'espada',t:1},{u:2,b:'placas',t:1},{u:3,b:'arco',t:1},{u:4,b:'cajado',t:1}];s.uid=5;
@@ -2676,7 +2777,7 @@ function mineCheckpoint() {
   Object.assign(archer, { xp:121, cls:'arqueiro', cx:{arqueiro:72}, eq:{arma:3,armadura:null} });
   return Object.assign(s, {
     cl:{mina:3}, best:3, runs:3, attempts:{'mina/1':1,'mina/2':1,'mina/3':1},
-    sel:{d:'mina',f:3}, tab:'masmorra', fast:true, act:null
+    sel:{d:'mina',f:3}, tab:'masmorra', fast:true
   });
 }
 function initialGame(){return minePlaytest?mineCheckpoint():demo()}
@@ -2731,25 +2832,97 @@ const UNL=[4,8,12];const heroCap=()=>2+UNL.filter(f=>S.best>=f).length;
 function syncHeroes(){while(S.heroes.length<Math.min(5,heroCap())){const h=newH(S.heroes.length);S.heroes.push(h);if(!quiet)toast(h.n + tr(' se juntou ao exército, ainda sem classe', ' joined the roster as a recruit'))}}
 
 /* ofícios */
-function cur() {
-  if (!S.act) return null;
-  const recipe = REC.find(record => S.act === 'r:' + record.id);
-  return recipe && skillAvailable(recipe.sk) && tierUnlocked(artisanOf(recipe.sk).building,recipe.t)
-    ? {...recipe, k:'r', n:tr('Criando ', 'Crafting ') + iname(recipe.b,recipe.t).toLowerCase()} : null;
+const CRAFT_BUILDINGS = ['forja','arcoaria','alquimista'];
+const QUEUE_AMOUNTS = [1,5,10,-1];
+
+function queueCount(building) {
+  return CRAFT_BUILDINGS.includes(building) ? queueCapacityAtLevel(buildingLevel(building)) : 0;
 }
-function startCraft(id) {
+
+function startCraft(id, left = -1, index) {
   const recipe = REC.find(record => record.id === id);
-  if (!recipe || !skillAvailable(recipe.sk) || !tierUnlocked(artisanOf(recipe.sk).building,recipe.t) || !has(recipe.in)) return false;
-  S.act = 'r:' + recipe.id;
-  S.prog = 0;
+  if (!recipe || !skillAvailable(recipe.sk) || !QUEUE_AMOUNTS.includes(left) || !has(recipe.in)) return false;
+  const building = artisanOf(recipe.sk).building;
+  const slots = S.queues[building];
+  index ??= slots.indexOf(null);
+  if (!tierUnlocked(building,recipe.t) || !Number.isInteger(index) ||
+      index < 0 || index >= queueCount(building) || slots[index] !== null) return false;
+  slots[index] = {rec:id, left, prog:0};
   return true;
 }
-function craftDurationAtLevel(level){return BUILDING_LEVELS.craftMs*(1-BUILDING_LEVELS.craftReductionPerLevel*(level-1))}
-function craftDuration(){const a=cur();return a?craftDurationAtLevel(buildingLevel(artisanOf(a.sk).building)):BUILDING_LEVELS.craftMs}
-function T(){return craftDuration()}
-function act(){const a=cur();if(!a)return false;
-  if(!tierUnlocked(artisanOf(a.sk).building,a.t)||!has(a.in))return false;for(const[k,q]of Object.entries(a.in))S.mat[k]-=q;S.gear.push({u:S.uid++,b:a.b,t:a.t});window.playtestTelemetry?.milestone('first_reward',{source:'craft',offline:quiet});window.playtestTelemetry?.milestone('first_recipe',{offline:quiet});heroDirty=true;return true}
-function step(dt){if(!S.act)return 0;if(!cur()){stopAction();return 0}let n=0;S.prog+=dt;while(S.act&&S.prog>=T()){S.prog-=T();if(act())n++;else{stopAction();if(!quiet)toast(tr('Faltam materiais: ofício parado', 'Out of materials. Crafting stopped.'))}}return n}
+
+function stopQueue(building, index) {
+  if (!Number.isInteger(index) || index < 0 || index >= queueCount(building) || !S.queues[building][index]) return false;
+  S.queues[building][index] = null;
+  return true;
+}
+
+function craftDurationAtLevel(level) {
+  const {craftMs, craftReductionPerLevel} = BUILDING_LEVELS;
+  return craftMs - craftMs * craftReductionPerLevel * (level - 1);
+}
+
+function craftQueueItem(recipe) {
+  if (!has(recipe.in)) return false;
+  for (const [material, quantity] of Object.entries(recipe.in)) S.mat[material] -= quantity;
+  S.gear.push({u:S.uid++,b:recipe.b,t:recipe.t});
+  window.playtestTelemetry?.milestone('first_reward',{source:'craft',offline:quiet});
+  window.playtestTelemetry?.milestone('first_recipe',{offline:quiet});
+  heroDirty = true;
+  return true;
+}
+
+function runningQueueCount() {
+  return CRAFT_BUILDINGS.reduce((count, building) => count + S.queues[building].filter(Boolean).length, 0);
+}
+
+function stepQueues(dt) {
+  if (!Number.isFinite(dt) || dt <= 0) return 0;
+  // Use integer nanoseconds within this tick so upgrades can preserve fractional
+  // progress without changing completion order when elapsed time is chunked.
+  const ticksPerMs = 1e6;
+  const elapsed = Math.round(dt * ticksPerMs);
+  const active = [];
+  for (const building of CRAFT_BUILDINGS) {
+    const slots = S.queues[building];
+    const duration = Math.round(craftDurationAtLevel(buildingLevel(building)) * ticksPerMs);
+    slots.forEach((slot, index) => {
+      if (!slot) return;
+      const recipe = REC.find(record => record.id === slot.rec);
+      if (!recipe || !skillAvailable(recipe.sk) || artisanOf(recipe.sk).building !== building ||
+          !tierUnlocked(building,recipe.t) || index >= queueCount(building)) {
+        slots[index] = null;
+        return;
+      }
+      const due = duration - Math.round(slot.prog * ticksPerMs);
+      active.push({building, slots, index, recipe, slot, duration, due});
+    });
+  }
+
+  let crafted = 0;
+  const depleted = [];
+  while (active.length) {
+    // Keep the first entry on exact ties: workshop order, then slot order.
+    const next = active.reduce((earliest, entry) => entry.due < earliest.due ? entry : earliest);
+    if (next.due > elapsed) break;
+    const {building, slots, index, recipe, slot, duration} = next;
+    const success = craftQueueItem(recipe);
+    if (success) {
+      crafted++;
+      if (slot.left > 0) slot.left--;
+    } else if (!quiet) {
+      depleted.push(tr(null,`${artisanOfBuilding(building).workshop} queue ${index+1} stopped: not enough materials.`));
+    }
+    if (success && slot.left !== 0) next.due += duration;
+    else {
+      slots[index] = null;
+      active.splice(active.indexOf(next),1);
+    }
+  }
+  for (const {slot, duration, due} of active) slot.prog = (duration - due + elapsed) / ticksPerMs;
+  if (depleted.length) toast(depleted.join(' '));
+  return crafted;
+}
 
 /* masmorra */
 const DUN=[
@@ -2786,18 +2959,32 @@ function send(id, floor, explicit = true) {
   if (!quiet) save();
 }
 
-function stepRun(elapsed, endedAt = Date.now(), speed = 1) {
+function stepRun(elapsed, endedAt = Date.now(), speed = 1, beforePayout) {
+  const total = elapsed;
   const rescues = [];
   while (S.dg && elapsed > 0) {
     const run = S.dg;
     const result = advanceFloor(run, expeditionParty(run), elapsed, true);
     if (result.outcome === null) break;
     const clearedAt = Math.round(endedAt - result.remaining / speed);
+    beforePayout?.(Math.max(0,total - result.remaining) / speed);
     finish(result.outcome, false, clearedAt, rescues);
     elapsed = result.remaining;
   }
   if (!quiet && rescues.length) toast(rescueNotice(rescues));
 }
+function stepGameTime(elapsed, endedAt = Date.now(), speed = 1) {
+  let advanced = 0, crafted = 0;
+  const advanceQueuesTo = time => {
+    crafted += stepQueues(time - advanced);
+    advanced = time;
+  };
+  // Crafts finishing at the same moment as a payout use the materials already in stock.
+  if (S.dg) stepRun(elapsed * speed,endedAt,speed,advanceQueuesTo);
+  advanceQueuesTo(elapsed);
+  return crafted;
+}
+
 function finish(ok, abort, clearedAt = Date.now(), rescues = null) {
   const R = S.dg, D = dun(R.d), bank = {};
   if (abort) closeWaveReport(R,false);
@@ -2924,10 +3111,17 @@ function renderTop(){const tot=Object.values(ARTISANS).filter(a=>a.skills.length
   $('#tabs').innerHTML=[['vila',tr(null,'Village')],['inventario',tr('Inventário', 'Inventory')],['herois',tr('Heróis', 'Heroes')],['masmorra',tr('Masmorra', 'Dungeon')]].map(([k,n])=>`<button class="tab ${S.tab===k||k==='vila'&&S.tab==='oficios'?'on':''}" data-tab="${k}">${n}</button>`).join('')}
 
 let pendingUpgrade = null;
+function selectQueueRecipe(recipeId) {
+  pendingQueueRecipe = recipeId;
+  pendingQueueAmount = 1;
+  pendingQueueTarget = null;
+}
+
 function navigateToBuilding(key, skill = S.sk) {
   const artisan = artisanOfBuilding(key);
   if (!artisan || !rescued(artisan.id) || !artisan.skills.length) return false;
   pendingUpgrade = null;
+  selectQueueRecipe(null);
   S.sk = artisan.skills.includes(skill) ? skill : artisan.defaultSkill ?? artisan.skills[0];
   S.tab = 'oficios';
   render();
@@ -2935,17 +3129,56 @@ function navigateToBuilding(key, skill = S.sk) {
 }
 function navigateToTab(tab) {
   pendingUpgrade = null;
+  selectQueueRecipe(null);
   if (tab === 'oficios') {
-    const skill = runeCueRemaining() && skillAvailable('runa') ? 'runa' : cur()?.sk ?? S.sk;
+    const skill = runeCueRemaining() && skillAvailable('runa') ? 'runa' : S.sk;
     if (skillAvailable(skill) && navigateToBuilding(artisanOf(skill).building,skill)) return;
     tab = 'vila';
   }
   S.tab = tab;
   render();
 }
-function stopAction(){S.act=null;S.prog=0}
+function handleQueueClick(button) {
+  const data = button.dataset;
+  if (!data.queueAction) return false;
+  if (S.tab !== 'oficios') return true;
+  if (data.queueAction === 'stop') {
+    if (data.queueBuilding !== artisanOf(S.sk)?.building || !stopQueue(data.queueBuilding,Number(data.queueIndex))) return true;
+  } else {
+    const recipe = REC.find(record => record.id === data.recipe);
+    if (!recipe || recipe.sk !== S.sk) return true;
+    const building = artisanOf(recipe.sk).building;
+    if (data.queueAction === 'pick') {
+      if (tierUnlocked(building,recipe.t)) {
+        selectQueueRecipe(pendingQueueRecipe === recipe.id ? null : recipe.id);
+        render();
+        $(`[data-queue-action="pick"][data-recipe="${recipe.id}"]`)?.focus?.();
+      }
+      return true;
+    }
+    if (data.queueAction !== 'start' || pendingQueueRecipe !== recipe.id) return true;
+    const row = button.closest('.row');
+    const amount = Number(row?.querySelector('[data-queue-amount]')?.value);
+    const target = row?.querySelector('[data-queue-target]')?.value;
+    if (!startCraft(recipe.id,amount,target ? Number(target) : undefined)) return true;
+    window.playtestTelemetry?.decision('queue_count_choice');
+    selectQueueRecipe(null);
+  }
+  window.playtestTelemetry?.decision('profession_start_or_stop');
+  save();
+  render();
+  return true;
+}
 
-function vOficios(){const sk=S.sk,a=cur(),artisan=artisanOf(sk);
+function updateWorkshopQueueProgress() {
+  for (const bar of document.querySelectorAll?.('[data-queue-progress]') ?? []) {
+    const [building,index] = bar.dataset.queueProgress.split(':');
+    const progress = S.queues[building][index]?.prog || 0;
+    bar.style.width = Math.min(100,progress/craftDurationAtLevel(buildingLevel(building))*100) + '%';
+  }
+}
+
+function vOficios(){const sk=S.sk,artisan=artisanOf(sk);
   if (!skillAvailable(sk)) return vVila();
   const level=buildingLevel(artisan.building),cost=upgradeCost(artisan.building),armed=pendingUpgrade===artisan.building;
   const nextTier=Object.entries(BUILDING_LEVELS.tierAtLevel).find(([,at])=>at===level+1)?.[0];
@@ -2955,12 +3188,19 @@ function vOficios(){const sk=S.sk,a=cur(),artisan=artisanOf(sk);
   const mats=Object.keys(MAT).concat(Object.keys(RARE),Object.keys(REAGENTS)).filter(k=>S.mat[k]>0);
   let rows='';
   if(sk==='runa')rows=enchantWorkshop();
-  else for(let t=1;t<=3;t++){const unlocked=tierUnlocked(artisan.building,t);rows+=`<div class="tier">${tr("Nível","Tier")} ${t===1?tr('básico', 'basic'):t===2?tr('avançado', 'advanced'):tr('lendário', 'legendary')}</div><div class="rows">${REC.filter(r=>r.sk===sk&&r.t===t).map(r=>{const on=a&&a.k==='r'&&a.id===r.id,B=BASES[r.b],own=S.gear.filter(g=>g.b===r.b&&g.t===t).length;
-    return`<button class="row c-${SKC[sk]} ${on?'on':''}" data-act="${on?'stop':'r:'+r.id}" ${!unlocked||(!on&&!has(r.in))?'disabled':''}><span class="nm item-label">${itemIcon(r.id)}${iname(r.b,t)}</span><span class="mt">${!unlocked?tr(null,`${artisan.workshop} level ${BUILDING_LEVELS.tierAtLevel[t]} required`):on?tr('parar', 'stop'):''}</span><span class="sub">${B.cls.map(c=>CL[c].n).join(', ')} · ${sfmt(istats(r))}${B.slot==='arma'?' · '+tr('ataque base ','base attack ')+numberLabel(baseWeaponInterval(r.b))+' s':''}</span><span class="sub">${reqH(r.in)}${own?` · ${tr('em estoque','owned')} ${own}`:''}</span>${on?'<i class="bar" id="pb"></i>':''}</button>`}).join('')}</div>`}
+  else for(let t=1;t<=3;t++){const unlocked=tierUnlocked(artisan.building,t);rows+=`<div class="tier">${tr("Nível","Tier")} ${t===1?tr('básico', 'basic'):t===2?tr('avançado', 'advanced'):tr('lendário', 'legendary')}</div><div class="rows">${REC.filter(r=>r.sk===sk&&r.t===t).map(r=>{
+    const B=BASES[r.b],own=S.gear.filter(g=>g.b===r.b&&g.t===t).length,selected=pendingQueueRecipe===r.id;
+    const lock=unlocked?'':tr(null,`${artisan.workshop} level ${BUILDING_LEVELS.tierAtLevel[t]} required`);
+    return `<div class="row queue-recipe c-${SKC[sk]} ${selected?'on':''}">
+      <button type="button" class="queue-recipe-button" data-queue-action="pick" data-recipe="${r.id}" aria-expanded="${selected}" ${unlocked?'':'disabled'}>
+        <span class="nm item-label">${itemIcon(r.id)}${iname(r.b,t)}</span><span class="mt">${lock}</span>
+        <span class="sub">${B.cls.map(c=>CL[c].n).join(', ')} · ${sfmt(istats(r))}${B.slot==='arma'?' · '+tr('ataque base ','base attack ')+numberLabel(baseWeaponInterval(r.b))+' s':''}</span>
+        <span class="sub">${reqH(r.in)}${own?` · ${tr('em estoque','owned')} ${own}`:''}</span>
+      </button>${selected?queueRecipePicker(r):''}</div>`}).join('')}</div>`}
   return`<div class="building-head"><button type="button" class="recruit-link" data-tab="vila">← ${tr(null,'Village')}</button><h2>${artisan.workshop}</h2>${artisanIdentity(artisan)}</div>
   <div class="chips">${mats.length?mats.map(k=>materialChip(k,S.mat[k])).join(''):`<span class="hint">${tr("Sem materiais ainda.", "No materials yet.")}</span>`}</div>
   <div class="of"><nav class="sknav"><div class="pair">${artisan.skills.map(k=>`<button class="skb c-${SKC[k]} ${S.sk===k?'on':''}" data-sk="${k}">${craftIcon(k)}<span>${SK[k]}</span></button>`).join('')}</div></nav>
-  <section class="panel profession-panel c-${SKC[sk]}">${landscape(artisan.building)}<div class="ph"><h2>${craftIcon(sk)}${SK[sk]}</h2><small>${tr(null,'Workshop level')} ${level}</small></div>${upgradePanel}<p class="hint" style="margin-bottom:10px">${HINT[sk]}</p>${rows}</section></div>`}
+  <section class="panel profession-panel c-${SKC[sk]}">${landscape(artisan.building)}<div class="ph"><h2>${craftIcon(sk)}${SK[sk]}</h2><small>${tr(null,'Workshop level')} ${level}</small></div>${upgradePanel}${workshopQueuesView(artisan.building)}<p class="hint" style="margin-bottom:10px">${HINT[sk]}</p>${rows}</section></div>`}
 function specializationPicker(hero, lockedRun) {
   if (hero.cls !== 'arqueiro') return '';
   const options = [...SPECIALIZATIONS.values()].filter(option => option.baseClassId === hero.cls);
@@ -3222,7 +3462,7 @@ function importSaveCode(text){
   catch(error){return{ok:false,message:english(IMPORT_ERRORS[error.code]||IMPORT_ERRORS.IMPORT_INVALID)}}
   const now=Date.now();incoming.last=now;incoming.clockHigh=Math.max(now,S.clockHigh||0);
   if(!saveStore.replace(S,incoming))return{ok:false,message:english('The save could not be stored. Your current game is unchanged.')}
-  S=incoming;selectedWeapon=null;pendingSpecialization=null;pendingUpgrade=null;equipmentMenu=null;
+  S=incoming;selectedWeapon=null;pendingSpecialization=null;pendingUpgrade=null;selectQueueRecipe(null);equipmentMenu=null;
   syncHeroes();return{ok:true}
 }
 function save(){SaveSystem.markClock(S,Date.now());return saveStore.save(S)}
@@ -3232,7 +3472,7 @@ function catchUp(now){
   if(el===0)return;
   const m0={...S.mat},b0=S.best,off=Math.min(el,8*3600e3);
   const npcBefore = new Set(Object.keys(S.npc));
-  try{SaveSystem.applyAtomically(()=>S,v=>{S=v},()=>{quiet=true;step(off);if(S.dg)stepRun(off,now-el+off)})}
+  try{SaveSystem.applyAtomically(()=>S,v=>{S=v},()=>{quiet=true;stepGameTime(off,now-el+off)})}
   catch(e){console.error(e);saveStore.notify('offline-failed');return}
   finally{quiet=false}
   window.playtestTelemetry?.offlineApplied(el,off);
@@ -3274,10 +3514,10 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
   if(d.presetDel&&typeof deletePreset==='function'){if(!S.dg&&deletePreset(d.presetDel)){window.playtestTelemetry?.decision('party_preset_change');render()}return}
   if(d.presetHero&&typeof togglePresetHero==='function'){if(!S.dg&&togglePresetHero(d.presetId,d.presetHero)){window.playtestTelemetry?.decision('party_preset_change');render()}return}
   if(d.browse){browseDungeons=!browseDungeons;render();$('[data-browse]')?.focus?.();return}
-  if(d.building){navigateToBuilding(d.building);return}
+  if(handleQueueClick(b))return;
+  if(d.building){navigateToBuilding(d.building,d.workshopSkill);return}
   if(d.tab){if(equipmentMenu){closeEquipmentMenu();equipmentMenuFocus=null}navigateToTab(d.tab);return}
-  if(d.sk){if(skillAvailable(d.sk)&&artisanOf(d.sk)===artisanOf(S.sk)){pendingUpgrade=null;S.sk=d.sk;render()}return}
-  if(d.act){if(d.act==='stop')stopAction();else if(!d.act.startsWith('r:')||!startCraft(d.act.slice(2)))return;window.playtestTelemetry?.decision('profession_start_or_stop');save();render();return}
+  if(d.sk){if(skillAvailable(d.sk)&&artisanOf(d.sk)===artisanOf(S.sk)){pendingUpgrade=null;selectQueueRecipe(null);S.sk=d.sk;render()}return}
   if(d.specPreview){
     pendingSpecialization={heroId:Number(d.h),id:d.specPreview};
     render();
@@ -3321,6 +3561,8 @@ document.addEventListener('focusin',e=>{const b=e.target.closest?.('[data-eq-sel
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&equipmentMenu){e.preventDefault();const {heroId,slot}=closeEquipmentMenu();equipmentMenuFocus=null;render();$(`[data-eq-open][data-h="${heroId}"][data-eq-open="${slot}"]`)?.focus?.()}});
 window.addEventListener('popstate',()=>{const wasPending=!!pendingUpgrade;pendingUpgrade=null;if(!equipmentMenu){if(wasPending)render();return}const {heroId,slot}=equipmentMenu;equipmentMenu=null;equipmentHistoryOpen=false;equipmentMenuFocus=null;render();$(`[data-eq-open][data-h="${heroId}"][data-eq-open="${slot}"]`)?.focus?.()});
 document.addEventListener('change',e=>{
+  if(e.target.dataset?.queueAmount!==undefined){pendingQueueAmount=Number(e.target.value);return}
+  if(e.target.dataset?.queueTarget!==undefined){pendingQueueTarget=e.target.value===''?null:Number(e.target.value);return}
   if(e.target.id==='enchant-weapon'){selectedWeapon=Number(e.target.value);render();$('#enchant-weapon')?.focus();return}
   if(e.target.id==='inv-sort'&&typeof invState==='function'){invState().invSort=e.target.value;save();render();$('#inv-sort')?.focus();return}
   if(e.target.id==='preset-name'&&typeof renamePreset==='function'){const preset=presetState().find(item=>item.id===Number(e.target.dataset.presetId)),previous=preset?.name;if(!S.dg&&renamePreset(e.target.dataset.presetId,e.target.value)){if(preset?.name!==previous)window.playtestTelemetry?.decision('party_preset_change');render()}return}
@@ -3380,6 +3622,7 @@ $('#reset').addEventListener('click', e => {
   button.textContent = resetLabel();
   S = initialGame();
   pendingUpgrade=null;
+  selectQueueRecipe(null);
   window.playtestTelemetry?.reset();
   if (minePlaytest && paceOne) S.fast = false;
   selectedWeapon=null;
@@ -3395,7 +3638,7 @@ function start(d){S=d&&d.heroes&&d.cl?SaveSystem.migrate(d,{defaults:fresh,initi
   if (minePlaytest && paceOne) S.fast = false;
   catchUp(Date.now());save();
   syncHeroes();render();$('#fast').checked=!!S.fast;
-  let prev=Date.now(),cnt=0,paused=!!document.hidden;
+  let prev=Date.now(),cnt=0,paused=!!document.hidden,queueRefreshPending=false;
   const pause=()=>{if(paused)return;paused=true;save()};
   const resume=()=>{if(!paused||saveStore.suspended)return;paused=false;const now=Date.now();catchUp(now);prev=now;save();render();$('#fast').checked=!!S.fast};
   document.addEventListener('visibilitychange',()=>document.hidden?pause():resume());
@@ -3403,20 +3646,22 @@ function start(d){S=d&&d.heroes&&d.cl?SaveSystem.migrate(d,{defaults:fresh,initi
   window.addEventListener('storage',saveStore.onStorage);
   window.addEventListener('pageshow',()=>{if(!document.hidden)resume()});
   setInterval(()=>{if(paused||document.hidden||saveStore.suspended)return;const now=Date.now(),dt=Math.min(5000,Math.max(0,now-prev));prev=now;SaveSystem.markClock(S,now);
-    const previousAct=S.act,n=step(dt),had=S.dg,previousFight=had?.fight,previousWave=had?.w;let re=false;
-    if(S.dg)stepRun(dt*(S.fast?20:1),now,S.fast?20:1);
+    const previousQueueCount=runningQueueCount(),had=S.dg,previousFight=had?.fight,previousWave=had?.w;let re=false;
+    const n=stepGameTime(dt,now,S.fast?20:1);
+    const queuesChanged=n>0||runningQueueCount()!==previousQueueCount;
+    if(queuesChanged&&(S.tab==='oficios'||S.tab==='vila'))queueRefreshPending=true;
     if(had!==S.dg)re=true;
-    if((n>0||S.act!==previousAct)&&(S.tab==='oficios'||S.tab==='vila'))re=true;
+    if(queueRefreshPending&&(S.tab==='oficios'||S.tab==='vila'))re=true;
     if((S.tab==='vila'||S.tab==='masmorra'&&browseDungeons)&&previousWave!==S.dg?.w)re=true;
     if(n>0&&S.tab==='inventario'&&typeof invRefreshVisible==='function')invRefreshVisible();
     const selF=document.activeElement&&document.activeElement.tagName==='SELECT';
     if(heroDirty&&S.tab==='herois'&&!selF)re=true;
-    if(re&&!(selF&&S.tab!=='herois'&&had===S.dg))render();
+    if(re&&!(selF&&S.tab!=='herois'&&had===S.dg)){render();queueRefreshPending=false}
     else{if(S.tab==='masmorra'&&S.dg){const lv=$('#live');if(lv)lv.innerHTML=vLive()}if(n>0||cnt%10===0)renderTop();
-      if(n>0||cnt%10===0||previousFight!==S.dg?.fight||previousWave!==S.dg?.w||hasActionPose()||runeCueRemaining()===0&&runeCueUntil>0)activityCards()}
-    const progress=Math.min(1,S.prog/T());
-    const p=(progress*100)+'%',pb=$('#pb'),sp=$('#spb'),dp=$('#dpb');if(pb)pb.style.width=p;if(sp)sp.style.width=S.act?p:'0';if(dp)dp.style.width=S.dg?Math.min(100,S.dg.t/FLOOR_MS*100)+'%':'0';
-    if(++cnt%50===0)save()},100);
+      if(queuesChanged||cnt%10===0||previousFight!==S.dg?.fight||previousWave!==S.dg?.w||hasActionPose()||runeCueRemaining()===0&&runeCueUntil>0)activityCards()}
+    updateWorkshopQueueProgress();
+    const dp=$('#dpb');if(dp)dp.style.width=S.dg?Math.min(100,S.dg.t/FLOOR_MS*100)+'%':'0';
+    if(++cnt%50===0||(had&&had!==S.dg))save()},100);
 }
 setupLanguage();
 setupSaveTransfer();
