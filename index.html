@@ -532,6 +532,12 @@ details summary{cursor:pointer;color:var(--mute);font-size:14px}
 .village-panel { overflow: hidden; }
 .village-panel > .landscape { display: block; height: clamp(54px, 8vw, 100px); margin-bottom: 10px; }
 .building-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 12px; }
+.building-upgrade { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 8px 12px; margin: 8px 0 14px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #111713; }
+.building-upgrade > div { display: grid; gap: 4px; }
+.building-upgrade small { color: var(--mute); }
+.building-upgrade .sub { grid-column: 1 / -1; margin: 0; }
+.building-upgrade .item-label { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+@media (max-width: 480px) { .building-upgrade { grid-template-columns: 1fr; } .building-upgrade .sub { grid-column: auto; } }
 .artisan-identity { display: flex; align-items: center; gap: 8px; color: var(--mute); font-size: 13px; }
 .artisan-portrait-frame { display: grid; flex: 0 0 48px; min-width: 48px; min-height: 48px; place-items: center; }
 .rescue-floor { position: relative; }
@@ -638,7 +644,9 @@ const ENCHANTMENTS = {
     material: tr('Ectoplasma violeta', 'Violet ectoplasm'), stats: {int: 5} }
 };
 const REAGENTS = Object.fromEntries(Object.values(ENCHANTMENTS).map(e => [e.reagent,e.material]));
-const enchantChance = () => Math.min(95, 75 + 2 * (L('runa') - 1));
+const enchantChanceAtLevel = level => Math.min(BUILDING_LEVELS.enchantMax,
+  BUILDING_LEVELS.enchantBase + BUILDING_LEVELS.enchantPerLevel * (level - 1));
+const enchantChance = () => enchantChanceAtLevel(buildingLevel('alquimista'));
 let selectedWeapon = null;
 
 function gearName(item) {
@@ -655,7 +663,6 @@ function enchantWeapon(uid, source) {
   const success = Math.random() * 100 < enchantChance();
   S.mat[enchant.reagent]--;
   if (success) item.rune = source;
-  gainSk('runa', 20);
   S.lastEnchant = { uid, source, success };
   heroDirty = true;
   save();
@@ -736,7 +743,7 @@ function activityCards(updateParty = true) {
   craft.className = 'st c-' + (visibleSkill ? SKC[visibleSkill] : 'tc');
   $('#craft-caption').textContent = enchanting
     ? ENCHANTMENTS[runeCueSource].rune + ' · ' + SK.runa
-    : action ? action.n + ' · ' + SK[action.sk] + ' ' + L(action.sk) : tr('Nenhum ofício ativo','No profession active');
+    : action ? action.n + ' · ' + SK[action.sk] + ' · ' + tr(null,`Workshop level ${buildingLevel(artisanOf(action.sk).building)}`) : tr('Nenhum ofício ativo','No profession active');
   statusArt('#craft-scene', enchanting ? 'runa' : action?.sk || 'idle', () => {
     if (enchanting) return sceneStrip('runa','profession');
     return action
@@ -1389,7 +1396,11 @@ function invMeta(key) {
     const tier = {cobre:1,ferro:2,astralio:3,pinho:1,carvalho:2,ebano:3,quartzo:1,ametista:2,cristal:3}[key];
     return `${groupName} · ${tr('Tier','Tier')} ${tier}`;
   }
-  if (key in RARE) return tr(null, 'Kept for later');
+  if (key in RARE) {
+    const workshop = Object.values(BUILDING_LEVELS.buildings).find(building => building.rare === key);
+    const artisan = workshop && Object.values(ARTISANS).find(record => BUILDING_LEVELS.buildings[record.building] === workshop);
+    return artisan ? tr(null,`Upgrade reagent · ${artisan.workshop}`) : tr(null, 'Kept for later');
+  }
   if (key in REAGENTS) {
     const src = Object.entries(ENCHANTMENTS).find(([, e]) => e.reagent === key)?.[0];
     return src ? `${tr('Reagente', 'Reagent')} · ${dun(src).n}` : tr('Reagente', 'Reagent');
@@ -2068,6 +2079,46 @@ function vPresetsPanel(lockedRun) {
     building: 'desmanche', workshop: tr(null,'Salvage Yard'), skills: [], dungeon: 'cripta', floor: 10, icon: 'martelo' }
 };
 
+// Provisional workshop progression. Material keys use the shared TM tier map.
+const BUILDING_LEVELS = {
+  maxLevel: 5, tierAtLevel: {2:2,3:4}, queuesAt: {1:1,3:2,5:3},
+  craftMs: 2400, craftReductionPerLevel: .08,
+  enchantBase: 75, enchantPerLevel: 5, enchantMax: 95,
+  upgrade: {2:{tier:1,quantity:30},3:{tier:1,quantity:60},4:{tier:2,quantity:30,rare:1},5:{tier:2,quantity:60,extraTier:3,extraQuantity:20}},
+  buildings: {
+    forja: {rare:'fragmento',group:'ore'},
+    arcoaria: {rare:'semente',group:'wood'},
+    alquimista: {rare:'nucleo',group:'gem'}
+  }
+};
+const buildingLevel = key => Math.max(1, Math.min(BUILDING_LEVELS.maxLevel, Number(S.bld?.[key]) || 1));
+function tierUnlocked(key, tier) {
+  const level = buildingLevel(key);
+  return tier === 1 || level >= (BUILDING_LEVELS.tierAtLevel[tier] || Infinity);
+}
+function upgradeCost(key) {
+  const level = buildingLevel(key), data = BUILDING_LEVELS.buildings[key], next = BUILDING_LEVELS.upgrade[level + 1];
+  if (!data || !next) return null;
+  const cost = {[TM[data.group][next.tier - 1]]:next.quantity};
+  if (next.rare) cost[data.rare] = next.rare;
+  if (next.extraTier) cost[TM[data.group][next.extraTier - 1]] = next.extraQuantity;
+  return cost;
+}
+function upgradeBuilding(key) {
+  const artisan = artisanOfBuilding(key), cost = upgradeCost(key);
+  if (!artisan || !rescued(artisan.id) || !cost || !has(cost)) return false;
+  const oldDuration = typeof craftDuration === 'function' ? craftDuration() : BUILDING_LEVELS.craftMs;
+  for (const [material, quantity] of Object.entries(cost)) S.mat[material] -= quantity;
+  S.bld ??= {};
+  S.bld[key] = buildingLevel(key) + 1;
+  if (S.act && artisan.skills.includes(cur()?.sk)) {
+    const newDuration = craftDuration();
+    S.prog = Math.min(newDuration - Number.EPSILON, S.prog / oldDuration * newDuration);
+  }
+  window.playtestTelemetry?.decision('building_upgrade');
+  return true;
+}
+
 const rescued = id => Object.hasOwn(S.npc, id);
 const artisanOf = skill => Object.values(ARTISANS).find(artisan => artisan.skills.includes(skill));
 const artisanOfBuilding = key => Object.values(ARTISANS).find(artisan => artisan.building === key);
@@ -2170,8 +2221,10 @@ function vVila() {
 //   enemy tables, rewards). It is stamped on the save and on each expedition at departure,
 //   so a run in progress keeps the rules it started with across an update.
 (function (root) {
-  const SAVE_SCHEMA_VERSION = 3;
-  const RULES_VERSION = 2;
+  const SAVE_SCHEMA_VERSION = 4;
+  const RULES_VERSION = 3;
+  const BUILDINGS = ['forja', 'arcoaria', 'alquimista'];
+  const MAX_BUILDING_LEVEL = 5;
 
   // Rules a pre-versioning expedition ran under. Each value matches what the engine already
   // assumed for a missing field, so stamping it changes nothing for that run; it only stops a
@@ -2242,13 +2295,37 @@ function vVila() {
         if (['guerreiro', 'arqueiro', 'mago', 'clerigo', 'assassino'].includes(hero.cls)) save.starter[hero.cls] = 1;
       }
       return save;
+    },
+    // 3 -> 4: keep the historical thresholds independent of the hero XP curve.
+    save => {
+      const xpAt = level => Math.floor(40 * (Math.pow(1.115, level - 1) - 1) / .115);
+      const workshopLevel = xp => xp >= xpAt(30) ? 4 : xp >= xpAt(15) ? 2 : 1;
+      const { frg = 0, arc = 0, enc = 0, runa = 0 } = save.xp;
+      save.bld = {
+        forja: workshopLevel(frg),
+        arcoaria: workshopLevel(arc),
+        alquimista: workshopLevel(Math.max(enc, runa))
+      };
+      delete save.xp;
+      return save;
     }
   ];
 
-  function validate(save) {
+  function validate(save, version = save?.saveVersion ?? 0) {
     if (!isObject(save)) throw new Error('Save is not an object');
     if (!Array.isArray(save.heroes) || !save.heroes.length) throw new Error('Save has no heroes');
-    if (!isObject(save.xp) || !isObject(save.mat) || !Array.isArray(save.gear)) throw new Error('Save is missing core fields');
+    if (!isObject(save.mat) || !Array.isArray(save.gear)) throw new Error('Save is missing core fields');
+    if (version < 4) {
+      if (!isObject(save.xp) || Object.values(save.xp).some(xp => !Number.isFinite(xp) || xp < 0)) {
+        throw new Error('Save has invalid profession XP');
+      }
+    } else {
+      if (!isObject(save.bld) || BUILDINGS.some(key => {
+        const level = save.bld[key];
+        return !Number.isInteger(level) || level < 1 || level > MAX_BUILDING_LEVEL;
+      })) throw new Error('Save has invalid workshop levels');
+      if ('xp' in save) throw new Error('Save has retired profession XP');
+    }
     const heroIds = new Set();
     for (const hero of save.heroes) {
       if (!isObject(hero) || !Number.isInteger(hero.id) || heroIds.has(hero.id)) throw new Error('Save has an invalid hero ID');
@@ -2266,7 +2343,6 @@ function vVila() {
   // stored IDs, so new items never reuse an existing ID.
   function normalize(save, defaults) {
     for (const [key, value] of Object.entries(defaults)) if (!(key in save)) save[key] = value;
-    for (const [key, value] of Object.entries(defaults.xp || {})) save.xp[key] = finiteOr(save.xp[key], value);
     const maxGearId = save.gear.reduce((max, item) => Math.max(max, item.u), 0);
     save.uid = Math.max(finiteOr(save.uid, 1), maxGearId + 1);
     save.last = finiteOr(save.last, defaults.last);
@@ -2276,6 +2352,7 @@ function vVila() {
   }
 
   function migrate(input, ctx = {}) {
+    if (!isObject(input)) throw new Error('Save is not an object');
     const save = JSON.parse(JSON.stringify(input));
     const from = save.saveVersion == null ? 0 : save.saveVersion;
     if (!Number.isInteger(from) || from < 0) throw new Error(`Invalid save version: ${save.saveVersion}`);
@@ -2284,8 +2361,9 @@ function vVila() {
       error.code = 'SAVE_TOO_NEW';
       throw error;
     }
+    validate(save, from);
     for (let version = from; version < SAVE_SCHEMA_VERSION; version++) MIGRATIONS[version](save, ctx);
-    validate(save);
+    if (from < SAVE_SCHEMA_VERSION) validate(save, SAVE_SCHEMA_VERSION);
     if (ctx.defaults) normalize(save, ctx.defaults());
     save.saveVersion = SAVE_SCHEMA_VERSION;
     save.rulesVersion ??= 0;
@@ -2439,9 +2517,9 @@ function vVila() {
   }
 
   function encodeExport(save, { key = null, now = Date.now() } = {}) {
-    validate(save);
+    const current = save?.saveVersion === SAVE_SCHEMA_VERSION ? validate(save) : migrate(save).save;
     const payload = { format: 'veios-save', saveVersion: SAVE_SCHEMA_VERSION, rulesVersion: RULES_VERSION,
-      key, exportedAt: now, save: { ...save, saveVersion: SAVE_SCHEMA_VERSION, rulesVersion: save.rulesVersion ?? RULES_VERSION } };
+      key, exportedAt: now, save: { ...current, rulesVersion: current.rulesVersion ?? RULES_VERSION } };
     const body = toBase64Url(utf8Bytes(JSON.stringify(payload)));
     return `${EXPORT_PREFIX}${SAVE_SCHEMA_VERSION}.${body}.${crc32(body)}`;
   }
@@ -2451,11 +2529,18 @@ function vVila() {
     const fail = (code, message) => { const error = new Error(message); error.code = code; throw error; };
     const match = String(text ?? '').replace(/\s+/g, '').match(/^VEC(\d+)\.([A-Za-z0-9_-]+)\.([0-9a-f]{8})$/);
     if (!match) fail('IMPORT_FORMAT', 'Not a save code');
-    const [, , body, checksum] = match;
+    const [, headerVersion, body, checksum] = match;
     if (crc32(body) !== checksum) fail('IMPORT_CHECKSUM', 'Save code checksum does not match');
     let payload;
     try { payload = JSON.parse(utf8Text(fromBase64Url(body))); } catch { fail('IMPORT_FORMAT', 'Save code is unreadable'); }
     if (!isObject(payload) || payload.format !== 'veios-save' || !isObject(payload.save)) fail('IMPORT_FORMAT', 'Not a save code');
+    const version = Number(headerVersion);
+    if (version > SAVE_SCHEMA_VERSION) fail('IMPORT_TOO_NEW', 'Save code is from a newer build');
+    // Older codes could wrap an unversioned save in a versioned envelope.
+    if ((version === SAVE_SCHEMA_VERSION || payload.saveVersion === SAVE_SCHEMA_VERSION) &&
+        (version !== payload.save.saveVersion || version !== payload.saveVersion)) {
+      fail('IMPORT_INVALID', 'Save code versions do not match');
+    }
     try {
       const { save } = migrate(payload.save, ctx);
       return { save, meta: { key: payload.key, exportedAt: payload.exportedAt, saveVersion: payload.saveVersion, rulesVersion: payload.rulesVersion } };
@@ -2491,7 +2576,7 @@ const BASES={
 const WEAPON_INTERVALS={espada:1.8,adaga:1.2,arco:1.4,cajado:2.4,cetro:2.0};
 const UNARMED_INTERVAL=2.0;
 const TMUL=[1,2.4,5];
-const REC=[];for(const[b,B]of Object.entries(BASES))for(let t=1;t<=3;t++)REC.push({id:b+t,b,t,sk:B.sk,lvl:B.lv+[0,14,29][t-1],xp:Math.round([25,70,180][t-1]*(1+(B.lv-1)*.1)),in:Object.fromEntries(Object.entries(B.in).map(([k,q])=>[TM[k][t-1],q]))});
+const REC=[];for(const[b,B]of Object.entries(BASES))for(let t=1;t<=3;t++)REC.push({id:b+t,b,t,sk:B.sk,in:Object.fromEntries(Object.entries(B.in).map(([k,q])=>[TM[k][t-1],q]))});
 const STATS=['hp','mp','atk','def','int','res','hit','spd'];
 const STAT_ART={hp:'vida',mp:'mana',atk:'ataque',def:'defesa',int:'inteligencia',res:'resistencia',hit:'precisao',spd:'velocidade'};
 const SN={hp:tr('Vida máx.', 'Max HP'),mp:tr('Mana máx.', 'Max mana'),atk:tr('Ataque', 'Attack'),def:tr('Defesa', 'Defense'),int:tr('Inteligência', 'Intelligence'),res:tr('Resistência', 'Resistance'),hit:tr('Precisão', 'Accuracy'),spd:tr('Velocidade', 'Speed')};
@@ -2573,13 +2658,12 @@ function closeEquipmentMenu() {
   if (equipmentHistoryOpen) { equipmentHistoryOpen=false; history.back(); }
   return target;
 }
-const L=sk=>lvOf(S.xp[sk] || 0);
 const add=(o,k,n)=>{o[k]=(o[k]||0)+n};
 const has=o=>Object.entries(o).every(([k,q])=>(S.mat[k]||0)>=q);
 const newH=i=>({id:i,n:HN[i],xp:0,cls:'recruta',cx:{},eq:{arma:null,armadura:null}});
-const fresh=()=>({saveVersion:SaveSystem.SAVE_SCHEMA_VERSION,xp:{frg:0,arc:0,enc:0,runa:0},mat:{},gear:[],uid:1,act:null,prog:0,heroes:[newH(0),newH(1)],attempts:{},best:0,runs:0,dg:null,cl:{},then:'voltar',fast:false,sel:null,seen:{},npc:{},starter:{},last:Date.now(),tab:'vila',sk:'frg',lastRun:null});
+const fresh=()=>({saveVersion:SaveSystem.SAVE_SCHEMA_VERSION,bld:{forja:1,arcoaria:1,alquimista:1},mat:{},gear:[],uid:1,act:null,prog:0,heroes:[newH(0),newH(1)],attempts:{},best:0,runs:0,dg:null,cl:{},then:'voltar',fast:false,sel:null,seen:{},npc:{},starter:{},last:Date.now(),tab:'vila',sk:'frg',lastRun:null});
 // The new-game playtest measures from zero, so its first save is empty instead of the showcase.
-function demo(){if(newGamePlaytest)return fresh();const s=fresh();s.xp={frg:xpAt(6)+10,arc:xpAt(4)+5,enc:xpAt(4),runa:0};s.mat={cobre:24,pinho:18,quartzo:10};
+function demo(){if(newGamePlaytest)return fresh();const s=fresh();s.mat={cobre:24,pinho:18,quartzo:10};
   s.gear=[{u:1,b:'espada',t:1},{u:2,b:'placas',t:1},{u:3,b:'arco',t:1},{u:4,b:'cajado',t:1}];s.uid=5;
   Object.assign(s.heroes[0],{xp:xpAt(3)+10,cls:'guerreiro',cx:{guerreiro:xpAt(2)},eq:{arma:1,armadura:2}});
   Object.assign(s.heroes[1],{xp:xpAt(2)+10});
@@ -2650,20 +2734,21 @@ function syncHeroes(){while(S.heroes.length<Math.min(5,heroCap())){const h=newH(
 function cur() {
   if (!S.act) return null;
   const recipe = REC.find(record => S.act === 'r:' + record.id);
-  return recipe && skillAvailable(recipe.sk)
+  return recipe && skillAvailable(recipe.sk) && tierUnlocked(artisanOf(recipe.sk).building,recipe.t)
     ? {...recipe, k:'r', n:tr('Criando ', 'Crafting ') + iname(recipe.b,recipe.t).toLowerCase()} : null;
 }
 function startCraft(id) {
   const recipe = REC.find(record => record.id === id);
-  if (!recipe || !skillAvailable(recipe.sk) || L(recipe.sk) < recipe.lvl || !has(recipe.in)) return false;
+  if (!recipe || !skillAvailable(recipe.sk) || !tierUnlocked(artisanOf(recipe.sk).building,recipe.t) || !has(recipe.in)) return false;
   S.act = 'r:' + recipe.id;
   S.prog = 0;
   return true;
 }
-function T(){const a=cur();return a?2400*(1-Math.min(.4,(L(a.sk)-a.lvl)*.015)):2400}
-function gainSk(sk,x){const b=L(sk);S.xp[sk]+=x;if(L(sk)>b&&!quiet)toast(SK[sk] + tr(' subiu para o nível ', ' reached level ') + L(sk))}
+function craftDurationAtLevel(level){return BUILDING_LEVELS.craftMs*(1-BUILDING_LEVELS.craftReductionPerLevel*(level-1))}
+function craftDuration(){const a=cur();return a?craftDurationAtLevel(buildingLevel(artisanOf(a.sk).building)):BUILDING_LEVELS.craftMs}
+function T(){return craftDuration()}
 function act(){const a=cur();if(!a)return false;
-  if(L(a.sk)<a.lvl||!has(a.in))return false;for(const[k,q]of Object.entries(a.in))S.mat[k]-=q;S.gear.push({u:S.uid++,b:a.b,t:a.t});window.playtestTelemetry?.milestone('first_reward',{source:'craft',offline:quiet});window.playtestTelemetry?.milestone('first_recipe',{offline:quiet});gainSk(a.sk,a.xp);heroDirty=true;return true}
+  if(!tierUnlocked(artisanOf(a.sk).building,a.t)||!has(a.in))return false;for(const[k,q]of Object.entries(a.in))S.mat[k]-=q;S.gear.push({u:S.uid++,b:a.b,t:a.t});window.playtestTelemetry?.milestone('first_reward',{source:'craft',offline:quiet});window.playtestTelemetry?.milestone('first_recipe',{offline:quiet});heroDirty=true;return true}
 function step(dt){if(!S.act)return 0;if(!cur()){stopAction();return 0}let n=0;S.prog+=dt;while(S.act&&S.prog>=T()){S.prog-=T();if(act())n++;else{stopAction();if(!quiet)toast(tr('Faltam materiais: ofício parado', 'Out of materials. Crafting stopped.'))}}return n}
 
 /* masmorra */
@@ -2833,20 +2918,23 @@ function equipmentMenuMarkup(hero, slot, lockedRun) {
   }).join('');
   return `<div class="gear-menu" role="dialog" aria-label="${tr('Bolsa de equipamentos','Equipment bag')}"><div class="gear-menu-head"><b>${hero.n} · ${slot==='arma'?tr('Arma','Weapon'):tr('Armadura','Armor')}</b><button type="button" class="gear-menu-close" data-eq-cancel="${hero.id}" aria-label="${tr('Fechar','Close')}">×</button></div>${rows||`<p class="hint">${tr('Nenhuma peça compatível livre.','No compatible equipment is free.')}</p>`}${current?`<button type="button" class="gear-remove" data-eq-remove="1" data-h="${hero.id}" data-slot="${slot}" ${lockedRun?'disabled':''}>${tr('Remover equipamento','Remove equipment')}</button>`:''}</div>`;
 }
-function renderTop(){const tot=['frg','arc','enc','runa'].reduce((a,k)=>a+L(k),0);
+function renderTop(){const tot=Object.values(ARTISANS).filter(a=>a.skills.length&&rescued(a.id)).reduce((sum,a)=>sum+buildingLevel(a.building),0);
   $('#kpis').innerHTML=`<div class="kpi"><b>${tot}</b><span>${tr("nível total", "total level")}</span></div><div class="kpi"><b>${S.best}</b><span>${S.best === 1 ? tr("andar concluído","floor cleared") : tr("andares concluídos","floors cleared")}</span></div><div class="kpi"><b>${S.heroes.length}/5</b><span>${tr("heróis", "heroes")}</span></div>`;
   // The professions screen lives inside the village, so its tab lights Village.
   $('#tabs').innerHTML=[['vila',tr(null,'Village')],['inventario',tr('Inventário', 'Inventory')],['herois',tr('Heróis', 'Heroes')],['masmorra',tr('Masmorra', 'Dungeon')]].map(([k,n])=>`<button class="tab ${S.tab===k||k==='vila'&&S.tab==='oficios'?'on':''}" data-tab="${k}">${n}</button>`).join('')}
 
+let pendingUpgrade = null;
 function navigateToBuilding(key, skill = S.sk) {
   const artisan = artisanOfBuilding(key);
   if (!artisan || !rescued(artisan.id) || !artisan.skills.length) return false;
+  pendingUpgrade = null;
   S.sk = artisan.skills.includes(skill) ? skill : artisan.defaultSkill ?? artisan.skills[0];
   S.tab = 'oficios';
   render();
   return true;
 }
 function navigateToTab(tab) {
+  pendingUpgrade = null;
   if (tab === 'oficios') {
     const skill = runeCueRemaining() && skillAvailable('runa') ? 'runa' : cur()?.sk ?? S.sk;
     if (skillAvailable(skill) && navigateToBuilding(artisanOf(skill).building,skill)) return;
@@ -2859,15 +2947,20 @@ function stopAction(){S.act=null;S.prog=0}
 
 function vOficios(){const sk=S.sk,a=cur(),artisan=artisanOf(sk);
   if (!skillAvailable(sk)) return vVila();
+  const level=buildingLevel(artisan.building),cost=upgradeCost(artisan.building),armed=pendingUpgrade===artisan.building;
+  const nextTier=Object.entries(BUILDING_LEVELS.tierAtLevel).find(([,at])=>at===level+1)?.[0];
+  const benefit=cost?`${tr(null,'Craft time')} · ${numberLabel(craftDurationAtLevel(level+1)/1000)} s${nextTier?` · ${tr(null,`Unlocks tier ${nextTier} recipes`)}`:''}${artisan.building==='alquimista'?` · ${tr(null,'Enchant chance')} ${enchantChanceAtLevel(level+1)}%`:''}`:'';
+  const costs=cost?Object.entries(cost).map(([key,quantity])=>`<span class="item-label ${(S.mat[key]||0)>=quantity?'have':'lack'}">${itemIcon(key)}${tr(null,'Cost')} ${quantity} · ${tr(null,'Have')} ${S.mat[key]||0} ${nm(key)}</span>`).join(' + '):'';
+  const upgradePanel=`<section class="building-upgrade"><div><b>${tr(null,'Workshop level')} ${level}/${BUILDING_LEVELS.maxLevel}</b><small>${cost?`${tr(null,'Next upgrade')} · ${benefit}`:tr(null,'Maximum level reached')}</small></div>${cost?`<p class="sub">${costs}</p>`:''}<button type="button" class="btn ${armed?'':'ghost'}" data-upgrade="${artisan.building}" ${!cost||!has(cost)?'disabled':''}>${cost?(armed?tr(null,'Tap again to upgrade'):tr(null,`Upgrade to level ${level+1}`)):tr(null,'Maximum level reached')}</button></section>`;
   const mats=Object.keys(MAT).concat(Object.keys(RARE),Object.keys(REAGENTS)).filter(k=>S.mat[k]>0);
   let rows='';
   if(sk==='runa')rows=enchantWorkshop();
-  else for(let t=1;t<=3;t++){rows+=`<div class="tier">${tr("Nível","Tier")} ${t===1?tr('básico', 'basic'):t===2?tr('avançado', 'advanced'):tr('lendário', 'legendary')}</div><div class="rows">${REC.filter(r=>r.sk===sk&&r.t===t).map(r=>{const lk=L(sk)<r.lvl,on=a&&a.k==='r'&&a.id===r.id,B=BASES[r.b],own=S.gear.filter(g=>g.b===r.b&&g.t===t).length;
-    return`<button class="row c-${SKC[sk]} ${on?'on':''}" data-act="${on?'stop':'r:'+r.id}" ${lk||(!on&&!has(r.in))?'disabled':''}><span class="nm item-label">${itemIcon(r.id)}${iname(r.b,t)}</span><span class="mt">${lk?tr('nível ', 'level ')+r.lvl:on?tr('parar', 'stop'):r.xp+' xp'}</span><span class="sub">${B.cls.map(c=>CL[c].n).join(', ')} · ${sfmt(istats(r))}${B.slot==='arma'?' · '+tr('ataque base ','base attack ')+numberLabel(baseWeaponInterval(r.b))+' s':''}</span><span class="sub">${reqH(r.in)}${own?` · ${tr('em estoque','owned')} ${own}`:''}</span>${on?'<i class="bar" id="pb"></i>':''}</button>`}).join('')}</div>`}
+  else for(let t=1;t<=3;t++){const unlocked=tierUnlocked(artisan.building,t);rows+=`<div class="tier">${tr("Nível","Tier")} ${t===1?tr('básico', 'basic'):t===2?tr('avançado', 'advanced'):tr('lendário', 'legendary')}</div><div class="rows">${REC.filter(r=>r.sk===sk&&r.t===t).map(r=>{const on=a&&a.k==='r'&&a.id===r.id,B=BASES[r.b],own=S.gear.filter(g=>g.b===r.b&&g.t===t).length;
+    return`<button class="row c-${SKC[sk]} ${on?'on':''}" data-act="${on?'stop':'r:'+r.id}" ${!unlocked||(!on&&!has(r.in))?'disabled':''}><span class="nm item-label">${itemIcon(r.id)}${iname(r.b,t)}</span><span class="mt">${!unlocked?tr(null,`${artisan.workshop} level ${BUILDING_LEVELS.tierAtLevel[t]} required`):on?tr('parar', 'stop'):''}</span><span class="sub">${B.cls.map(c=>CL[c].n).join(', ')} · ${sfmt(istats(r))}${B.slot==='arma'?' · '+tr('ataque base ','base attack ')+numberLabel(baseWeaponInterval(r.b))+' s':''}</span><span class="sub">${reqH(r.in)}${own?` · ${tr('em estoque','owned')} ${own}`:''}</span>${on?'<i class="bar" id="pb"></i>':''}</button>`}).join('')}</div>`}
   return`<div class="building-head"><button type="button" class="recruit-link" data-tab="vila">← ${tr(null,'Village')}</button><h2>${artisan.workshop}</h2>${artisanIdentity(artisan)}</div>
   <div class="chips">${mats.length?mats.map(k=>materialChip(k,S.mat[k])).join(''):`<span class="hint">${tr("Sem materiais ainda.", "No materials yet.")}</span>`}</div>
-  <div class="of"><nav class="sknav"><div class="pair">${artisan.skills.map(k=>`<button class="skb c-${SKC[k]} ${S.sk===k?'on':''}" data-sk="${k}">${craftIcon(k)}<span>${SK[k]}</span><b>${L(k)}</b></button>`).join('')}</div></nav>
-  <section class="panel profession-panel c-${SKC[sk]}">${landscape(artisan.building)}<div class="ph"><h2>${craftIcon(sk)}${SK[sk]} ${L(sk)}</h2><small>${Math.floor(S.xp[sk])} xp</small></div><div class="pg" style="margin-bottom:8px"><i style="width:${pct(S.xp[sk])}%"></i></div><p class="hint" style="margin-bottom:10px">${HINT[sk]}</p>${rows}</section></div>`}
+  <div class="of"><nav class="sknav"><div class="pair">${artisan.skills.map(k=>`<button class="skb c-${SKC[k]} ${S.sk===k?'on':''}" data-sk="${k}">${craftIcon(k)}<span>${SK[k]}</span></button>`).join('')}</div></nav>
+  <section class="panel profession-panel c-${SKC[sk]}">${landscape(artisan.building)}<div class="ph"><h2>${craftIcon(sk)}${SK[sk]}</h2><small>${tr(null,'Workshop level')} ${level}</small></div>${upgradePanel}<p class="hint" style="margin-bottom:10px">${HINT[sk]}</p>${rows}</section></div>`}
 function specializationPicker(hero, lockedRun) {
   if (hero.cls !== 'arqueiro') return '';
   const options = [...SPECIALIZATIONS.values()].filter(option => option.baseClassId === hero.cls);
@@ -3052,9 +3145,11 @@ function dungeonDrops(D) {
   const materials=[...byTier].map(([t,floors])=>item(TM[D.loot][t-1],floors.length===1?`${tr('andar','floor')} ${floors[0]}`:`${tr('andares','floors')} ${floors[0]}–${floors[floors.length-1]}`)).join('');
   const materialGroupText=`${Math.round(LOOT_OWN_GROUP_CHANCE*100)}% ${tr(null,'dungeon group')} · ${Math.round((1-LOOT_OWN_GROUP_CHANCE)*100)}% ${tr(null,'random group (may be the dungeon group)')} · ${tr(null,'same tier')}`;
   const rareStartFloor=Array.from({length:FLOORS},(_,i)=>i+1).find(f=>lvlD(D,f)>=RARE_DROP_MIN_LEVEL);
-  const rareDropText=`${Math.round(RARE_DROP_CHANCE*100)}% ${tr(null,'per non-boss kill from floor')} ${rareStartFloor}`;
+  const rarePurpose=Object.values(BUILDING_LEVELS.buildings).find(building=>building.rare===RAREOF[D.id]);
+  const rareWorkshop=rarePurpose?Object.values(ARTISANS).find(artisan=>BUILDING_LEVELS.buildings[artisan.building]===rarePurpose)?.workshop:null;
+  const rareDropText=`${Math.round(RARE_DROP_CHANCE*100)}% ${tr(null,'per non-boss kill from floor')} ${rareStartFloor}${rareWorkshop?` · ${tr(null,'Upgrade reagent for')} ${rareWorkshop}`:''}`;
   const rescueRows = artisansIn(D.id).map(artisan => `<span class="rescue-reward">${tr(null,`Floor ${artisan.floor} · ${artisan.name}`)}${rescued(artisan.id) ? ` <small>${tr(null,'Rescued')}</small>` : ''}</span>`).join('');
-  return `<div class="dc-drops"><div><small>${tr(null,'Drops')}</small>${materials}</div><div><small>${tr(null,'Material group')}</small><span>${materialGroupText}</span><small>${tr(null,'Random rare')}</small><span>${rareDropText}</span></div><div><small>${tr(null,'Bosses')}</small>${item(RAREOF[D.id],tr(null,'Kept for later'))}</div><div><small>${tr('Ao concluir','On clear')}</small>${item(ENCHANTMENTS[D.id].reagent)}</div>${rescueRows ? `<div><small>${tr(null,'Artisan rescues')}</small>${rescueRows}</div>` : ''}</div>`;
+  return `<div class="dc-drops"><div><small>${tr(null,'Drops')}</small>${materials}</div><div><small>${tr(null,'Material group')}</small><span>${materialGroupText}</span><small>${tr(null,'Random rare')}</small><span>${rareDropText}</span></div><div><small>${tr(null,'Bosses')}</small>${item(RAREOF[D.id],rareWorkshop?tr(null,`Upgrade reagent · ${rareWorkshop}`):tr(null,'Kept for later'))}</div><div><small>${tr('Ao concluir','On clear')}</small>${item(ENCHANTMENTS[D.id].reagent)}</div>${rescueRows ? `<div><small>${tr(null,'Artisan rescues')}</small>${rescueRows}</div>` : ''}</div>`;
 }
 function vMasmorra(){
   if(!S.sel||!dunOpen(dun(S.sel.d))||S.sel.f>cleared(S.sel.d)+1){const D=DUN.filter(dunOpen).find(d=>cleared(d.id)<FLOORS)||DUN[0];S.sel={d:D.id,f:Math.min(FLOORS,cleared(D.id)+1)}}
@@ -3127,7 +3222,7 @@ function importSaveCode(text){
   catch(error){return{ok:false,message:english(IMPORT_ERRORS[error.code]||IMPORT_ERRORS.IMPORT_INVALID)}}
   const now=Date.now();incoming.last=now;incoming.clockHigh=Math.max(now,S.clockHigh||0);
   if(!saveStore.replace(S,incoming))return{ok:false,message:english('The save could not be stored. Your current game is unchanged.')}
-  S=incoming;selectedWeapon=null;pendingSpecialization=null;equipmentMenu=null;
+  S=incoming;selectedWeapon=null;pendingSpecialization=null;pendingUpgrade=null;equipmentMenu=null;
   syncHeroes();return{ok:true}
 }
 function save(){SaveSystem.markClock(S,Date.now());return saveStore.save(S)}
@@ -3161,6 +3256,14 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
     if (hero.eq[slot] != null && hero.eq[slot] !== previousEquipment) window.playtestTelemetry?.milestone('first_equip',{slot});
     closeEquipmentMenu();equipmentMenuFocus=null;save();render();$(`[data-eq-open][data-h="${hero.id}"][data-eq-open="${slot}"]`)?.focus?.();return}
   if(d.runes){navigateToBuilding(artisanOf('runa').building,'runa');return}
+  if(d.upgrade){
+    const upgradeArtisan=artisanOfBuilding(d.upgrade);
+    if(S.tab!=='oficios'||!upgradeArtisan||!upgradeArtisan.skills.includes(S.sk)){pendingUpgrade=null;return}
+    if(pendingUpgrade!==d.upgrade){pendingUpgrade=d.upgrade;render();return}
+    pendingUpgrade=null;
+    if(upgradeBuilding(d.upgrade)){save();toast(tr(null,`${artisanOfBuilding(d.upgrade).workshop} upgraded to level ${buildingLevel(d.upgrade)}.`))}
+    render();return
+  }
   if(d.enchant){if(enchantWeapon(Number(d.weapon),d.enchant)){window.playtestTelemetry?.decision('successful_enchant');render()}return}
   if(d.invTab&&typeof invState==='function'){invState().invTab=d.invTab;save();render();return}
   if(d.invReorder&&typeof invState==='function'){invReorder=!invReorder;render();return}
@@ -3173,7 +3276,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
   if(d.browse){browseDungeons=!browseDungeons;render();$('[data-browse]')?.focus?.();return}
   if(d.building){navigateToBuilding(d.building);return}
   if(d.tab){if(equipmentMenu){closeEquipmentMenu();equipmentMenuFocus=null}navigateToTab(d.tab);return}
-  if(d.sk){if(skillAvailable(d.sk)&&artisanOf(d.sk)===artisanOf(S.sk)){S.sk=d.sk;render()}return}
+  if(d.sk){if(skillAvailable(d.sk)&&artisanOf(d.sk)===artisanOf(S.sk)){pendingUpgrade=null;S.sk=d.sk;render()}return}
   if(d.act){if(d.act==='stop')stopAction();else if(!d.act.startsWith('r:')||!startCraft(d.act.slice(2)))return;window.playtestTelemetry?.decision('profession_start_or_stop');save();render();return}
   if(d.specPreview){
     pendingSpecialization={heroId:Number(d.h),id:d.specPreview};
@@ -3216,7 +3319,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
   if(d.dg==='send'){send(S.sel.d,S.sel.f);render()}else if(d.dg==='abort'&&S.dg){window.playtestTelemetry?.decision('expedition_retreat');finish(false,true);render()}});
 document.addEventListener('focusin',e=>{const b=e.target.closest?.('[data-eq-select], [data-eq-remove], [data-eq-cancel]');if(!b)return;const d=b.dataset;equipmentMenuFocus=d.eqSelect?{kind:'select',value:d.eqSelect}:d.eqRemove?{kind:'remove'}:{kind:'cancel',value:d.eqCancel}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&equipmentMenu){e.preventDefault();const {heroId,slot}=closeEquipmentMenu();equipmentMenuFocus=null;render();$(`[data-eq-open][data-h="${heroId}"][data-eq-open="${slot}"]`)?.focus?.()}});
-window.addEventListener('popstate',()=>{if(!equipmentMenu)return;const {heroId,slot}=equipmentMenu;equipmentMenu=null;equipmentHistoryOpen=false;equipmentMenuFocus=null;render();$(`[data-eq-open][data-h="${heroId}"][data-eq-open="${slot}"]`)?.focus?.()});
+window.addEventListener('popstate',()=>{const wasPending=!!pendingUpgrade;pendingUpgrade=null;if(!equipmentMenu){if(wasPending)render();return}const {heroId,slot}=equipmentMenu;equipmentMenu=null;equipmentHistoryOpen=false;equipmentMenuFocus=null;render();$(`[data-eq-open][data-h="${heroId}"][data-eq-open="${slot}"]`)?.focus?.()});
 document.addEventListener('change',e=>{
   if(e.target.id==='enchant-weapon'){selectedWeapon=Number(e.target.value);render();$('#enchant-weapon')?.focus();return}
   if(e.target.id==='inv-sort'&&typeof invState==='function'){invState().invSort=e.target.value;save();render();$('#inv-sort')?.focus();return}
@@ -3276,6 +3379,7 @@ $('#reset').addEventListener('click', e => {
   delete button.dataset.armed;
   button.textContent = resetLabel();
   S = initialGame();
+  pendingUpgrade=null;
   window.playtestTelemetry?.reset();
   if (minePlaytest && paceOne) S.fast = false;
   selectedWeapon=null;
