@@ -337,12 +337,14 @@ details summary{cursor:pointer;color:var(--mute);font-size:14px}
 }
 .spec-picker-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
   font-size: 13px;
   color: var(--mute);
 }
+.spec-picker-head > * { min-width: 0; }
 .spec-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -944,6 +946,32 @@ const TICK_MS = 100;
 const previewCache = new Map();
 const floorKey = (dungeon, floor) => dungeon.id + '/' + floor;
 const LEGACY_SPECIALIZATION_PROFILE = 'legacy-specialization-v0';
+// New expeditions record the current profile; older runs keep the rules they started with.
+// classes-v1 keeps every g1-v1 rule (Mine 4-5 shaman ambush, Mine 5 boss cast).
+const CURRENT_SPECIALIZATION_PROFILE = 'classes-v1';
+const MINE_PRESSURE_PROFILES = new Set(['g1-v1', 'classes-v1']);
+// Class specializations (proposal in PR #71, first value of each range), applied only to
+// expeditions recorded as classes-v1. Provisional, for Ian to tune.
+const SPECIALIZATION_TUNING = {
+  pyromancer: { manyFoes: 3, aoeMany: 2, aoeFew: 1.3, spellCost: 9 },
+  arcanist: { single: 3, resIgnored: .5, spellCost: 6 },
+  hunter: { hitChance: .98, evasive: 30, vsEvasive: 2.5, vsOther: .8 },
+  warden: { counterAtk: 1, gaugePush: 60, magicTaken: .5 },
+  bulwark: { res: 1.75, atk: .6 },
+  berserker: { below: .5, atk: 2.25, lifesteal: .25, def: .7 },
+  templar: { hp: 1.3, def: 1.3, shieldMax: .3, healCost: 12 },
+  druid: { heal: .5, below: .85, healCost: 8 },
+  stalker: { hitChance: .98, vsCaster: 2.5, vsOther: .8 },
+  executioner: { low: .3, vsLow: 2.5, execute: .15, gaugeRefund: 100 }
+};
+// Party-wide effects do not stack: only the first holder in party order applies them.
+const firstHolder = (run, team, effect) => team.find(member => member.u.hp > 0 && specializationEffect(run, member.h) === effect);
+// Row a hero fights in. The Templar moves a Cleric to the front.
+function heroRow(hero, run) {
+  const effect = run ? specializationEffect(run, hero)
+    : SPECIALIZATIONS.get(resolveSpecializationId(hero.specializationId))?.baseClassId === hero.cls ? SPECIALIZATIONS.get(resolveSpecializationId(hero.specializationId)).effectKey : null;
+  return effect === 'templar' ? 'f' : CL[hero.cls].row;
+}
 
 function familiarity(attempts) {
   return Math.min(10, Math.round(25 * Math.log2(1 + attempts)) / 10);
@@ -966,15 +994,15 @@ function sample(list, random) {
 }
 
 function makeExpedition(dungeon, floor, heroes, seed) {
-  const run = { d: dungeon.id, f: floor, seed, pacing: 'checkpoint-v2', waveCount: WAVES, segmentCleared: false, reinforcing: false, combatProfile: 'fixed-attack-v1', specializationProfile: 'g1-v1', t: 0, w: 0, carry: 0, u: {},
+  const run = { d: dungeon.id, f: floor, seed, pacing: 'checkpoint-v2', waveCount: WAVES, segmentCleared: false, reinforcing: false, combatProfile: 'fixed-attack-v1', specializationProfile: CURRENT_SPECIALIZATION_PROFILE, t: 0, w: 0, carry: 0, u: {},
     partyIds: heroes.map(hero => hero.id),
     specializations: Object.fromEntries(heroes.map(hero => [hero.id, hero.specializationId || null])),
     fight: null, bag: {}, xp: 0, log: [['depart', dungeon.id, floor]] };
   for (const hero of heroes) {
-    const stats = hs(hero);
+    const stats = expeditionStats(run, hero);
     run.u[hero.id] = { hp: stats.hp, mp: stats.mp, g: randomStep(run) * 50 };
   }
-  run.incomingScale = specializationProfile(run) === 'g1-v1' && dungeon.id === 'mina' && floor === 5
+  run.incomingScale = minePressureRules(run) && dungeon.id === 'mina' && floor === 5
     ? .58 : floor <= 3 ? .12 + floor * .012 : .62 + (floor - 4) * .12;
   return run;
 }
@@ -988,9 +1016,16 @@ function expeditionStats(run, hero) {
       stats.spd += 1;
     }
   }
+  const effect = specializationEffect(run, hero), tuning = SPECIALIZATION_TUNING[effect];
+  if (effect === 'bulwark') { stats.res = Math.round(stats.res * tuning.res); stats.atk = Math.round(stats.atk * tuning.atk); }
+  if (effect === 'berserker') stats.def = Math.round(stats.def * tuning.def);
+  if (effect === 'templar') { stats.hp = Math.round(stats.hp * tuning.hp); stats.def = Math.round(stats.def * tuning.def); }
   return stats;
 }
 
+function minePressureRules(run) {
+  return MINE_PRESSURE_PROFILES.has(specializationProfile(run));
+}
 function specializationProfile(run) {
   return run.specializationProfile || LEGACY_SPECIALIZATION_PROFILE;
 }
@@ -998,7 +1033,7 @@ function specializationProfile(run) {
 function makeFoe(run, kind, level, bossName) {
   const enemy = EN[kind];
   const hp = Math.round((30 + level * 16) * enemy.m.hp);
-  const mineAmbush = specializationProfile(run) === 'g1-v1' && run.d === 'mina' && run.f >= 4 && kind === 'xama';
+  const mineAmbush = minePressureRules(run) && run.d === 'mina' && run.f >= 4 && kind === 'xama';
   const mineFifthFloorAmbush = mineAmbush && run.f === 5;
   return {
     k: kind, n: bossName || enemy.n, hp, max: hp,
@@ -1035,7 +1070,7 @@ const waveAt=(i,run)=>i*FLOOR_MS/runWaveCount(run);
 
 function startWave(run, dungeon, live) {
   const level = lvlD(dungeon, run.f);
-  const naturalFoes = specializationProfile(run) === 'g1-v1' && dungeon.id === 'mina' && run.f >= 4
+  const naturalFoes = minePressureRules(run) && dungeon.id === 'mina' && run.f >= 4
     ? [...dungeon.foes, 'xama'] : dungeon.foes;
   const regular = () => makeFoe(run, sample(naturalFoes, randomStep(run)), level);
   const waveCount = runWaveCount(run);
@@ -1044,7 +1079,7 @@ function startWave(run, dungeon, live) {
   const foes = isBoss
     ? [makeFoe(run, 'boss', level, dungeon.boss[run.f / 5 - 1]), regular()]
     : Array.from({ length: regularSize }, regular);
-  if (specializationProfile(run) === 'g1-v1' && dungeon.id === 'mina' && run.f === 5 && isBoss) foes[0].mag = true;
+  if (minePressureRules(run) && dungeon.id === 'mina' && run.f === 5 && isBoss) foes[0].mag = true;
   if (run.pacing === 'checkpoint-v2') for (const foe of foes) {
     foe.atk *= run.incomingScale;
     foe.spd *= .35;
@@ -1197,6 +1232,7 @@ function fightTick(run, team, live) {
   const foes = run.fight.foes;
   const offense = run.tactic === 'guard' ? 1 : run.tactic === 'assault' || run.combatProfile === 'fixed-attack-v1' ? 1.1 : 1;
   const incoming = run.tactic === 'guard' ? .9 : 1;
+  const T = SPECIALIZATION_TUNING;
   for (const { h, u, st } of team) {
     const targets = foes.filter(e => e.hp > 0);
     if (u.hp <= 0 || !targets.length) continue;
@@ -1206,24 +1242,60 @@ function fightTick(run, team, live) {
     if (u.g < 100) continue;
     u.g -= 100;
     u.mp = Math.min(st.mp, u.mp + st.mp * .04);
-    if (h.cls === 'clerigo' && u.mp >= 8) {
+    const effect = specializationEffect(run, h);
+    if (h.cls === 'clerigo' && effect === 'druid' && firstHolder(run, team, 'druid')?.h === h && u.mp >= T.druid.healCost
+      && team.some(x => x.u.hp > 0 && x.u.hp < x.st.hp * T.druid.below)) {
+      let total = 0;
+      for (const ally of team.filter(x => x.u.hp > 0)) {
+        const before = ally.u.hp;
+        ally.u.hp = Math.min(ally.st.hp, before + Math.round(st.int * T.druid.heal));
+        const heal = Math.round(ally.u.hp - before);
+        total += heal;
+        feedback(ally.u, '+' + heal, 'heal', live);
+      }
+      u.mp -= T.druid.healCost;
+      if (live) reportHeal(run,h,total);
+      if (total > 0) recordActionPose(run,u,'clerigo-cura',live);
+      continue;
+    }
+    const healCost = effect === 'templar' ? T.templar.healCost : 8;
+    if (h.cls === 'clerigo' && u.mp >= healCost) {
       const wounded = team.filter(x => x.u.hp > 0 && x.u.hp < x.st.hp * .6)
         .sort((a, b) => a.u.hp / a.st.hp - b.u.hp / b.st.hp)[0];
       if (wounded) {
         const previousHP = wounded.u.hp;
-        wounded.u.hp = Math.min(wounded.st.hp, previousHP + Math.round(st.int * 1.6));
+        const amount = Math.round(st.int * 1.6);
+        wounded.u.hp = Math.min(wounded.st.hp, previousHP + amount);
         const heal = Math.round(wounded.u.hp - previousHP);
-        u.mp -= 8;
+        // Templar: healing past max HP becomes a shield.
+        if (effect === 'templar') {
+          const cap = Math.round(wounded.st.hp * T.templar.shieldMax);
+          wounded.u.shield = Math.min(cap, (wounded.u.shield || 0) + Math.max(0, previousHP + amount - wounded.st.hp));
+        }
+        u.mp -= healCost;
         if (live) reportHeal(run,h,heal);
         if (heal > 0) recordActionPose(run,u,'clerigo-cura',live);
         feedback(wounded.u, '+' + heal, 'heal', live);
         continue;
       }
     }
-    if (h.cls === 'mago' && u.mp >= 6) {
-      u.mp -= 6;
+    const spellCost = effect === 'pyromancer' ? T.pyromancer.spellCost : effect === 'arcanist' ? T.arcanist.spellCost : 6;
+    if (h.cls === 'mago' && u.mp >= spellCost) {
+      u.mp -= spellCost;
+      if (effect === 'arcanist') {
+        // One spell at the target that matters: shamans, then the boss, then the toughest.
+        const target = targets.sort((a, b) => Number(b.k === 'xama') - Number(a.k === 'xama')
+          || Number(b.k === 'boss') - Number(a.k === 'boss') || b.hp - a.hp)[0];
+        const damage = hitDamage(run, st.int, target.res * (1 - T.arcanist.resIgnored), .8, offense * T.arcanist.single);
+        target.hp -= damage;
+        if (live) reportAttack(run,h,target,damage);
+        recordActionPose(run,u,'mago-conjura',live);
+        feedback(target, '-' + damage, '', live);
+        continue;
+      }
+      const spread = effect === 'pyromancer' ? (targets.length >= T.pyromancer.manyFoes ? T.pyromancer.aoeMany : T.pyromancer.aoeFew) : 1;
       for (const target of targets) {
-        const damage = hitDamage(run, st.int, target.res, .8, offense);
+        const damage = hitDamage(run, st.int, target.res, .8, offense * spread);
         target.hp -= damage;
         if (live) reportAttack(run,h,target,damage);
         recordActionPose(run,u,'mago-conjura',live);
@@ -1232,12 +1304,18 @@ function fightTick(run, team, live) {
       }
       continue;
     }
-    const minaShamanThreat = specializationProfile(run) === 'g1-v1' && run.d === 'mina' && run.f >= 4;
-    const target = h.cls === 'arqueiro' && minaShamanThreat
+    const minaShamanThreat = minePressureRules(run) && run.d === 'mina' && run.f >= 4;
+    let target;
+    if (effect === 'warden') target = sample(targets, randomStep(run));
+    else if (effect === 'stalker') {
+      const casters = targets.filter(foe => foe.mag);
+      target = casters.length ? casters.sort((a, b) => Number(a.k === 'boss') - Number(b.k === 'boss'))[0] : sample(targets, randomStep(run));
+    } else if (effect === 'executioner') target = targets.sort((a, b) => a.hp - b.hp)[0];
+    else target = h.cls === 'arqueiro' && minaShamanThreat
       ? targets.sort((a,b) => Number(b.k === 'xama') - Number(a.k === 'xama') || b.eva - a.eva)[0]
       : h.cls === 'arqueiro' ? targets.sort((a,b) => b.eva - a.eva)[0] : sample(targets, randomStep(run));
-    const effect = specializationEffect(run, h);
-    const hitChance = .9 + (st.hit - target.eva) / 100;
+    const sureShot = effect === 'hunter' ? T.hunter.hitChance : effect === 'stalker' && target.mag ? T.stalker.hitChance : null;
+    const hitChance = sureShot ?? .9 + (st.hit - target.eva) / 100;
     if (randomStep(run) > Math.max(.15, Math.min(.98, hitChance))) {
       feedback(target, '', target.k === 'morcego' ? 'dodge' : 'miss', live);
       if (live) reportAttack(run,h,target,null);
@@ -1246,8 +1324,18 @@ function fightTick(run, team, live) {
     }
     const openingBurst = effect === 'archer_opening_burst' && target.hp >= target.max;
     if (openingBurst) recordSpecializationCue(run, h, 'opening', live);
-    const damage = hitDamage(run, st.atk, target.def, 1, offense * (effect === 'fixture_effect_a' ? 1.5 : openingBurst ? 2 : 1));
+    const enraged = effect === 'berserker' && u.hp < st.hp * T.berserker.below;
+    const multiplier = effect === 'fixture_effect_a' ? 1.5 : openingBurst ? 2
+      : effect === 'hunter' ? (target.eva >= T.hunter.evasive ? T.hunter.vsEvasive : T.hunter.vsOther)
+      : effect === 'stalker' ? (target.mag ? T.stalker.vsCaster : T.stalker.vsOther)
+      : effect === 'executioner' && target.hp < target.max * T.executioner.low ? T.executioner.vsLow
+      : enraged ? T.berserker.atk : 1;
+    const damage = hitDamage(run, st.atk, target.def, 1, offense * multiplier);
     target.hp -= damage;
+    if (effect === 'hunter' && target.eva >= T.hunter.evasive) recordSpecializationCue(run, h, 'evasive', live, {foe:target.k, damage});
+    if (enraged) u.hp = Math.min(st.hp, u.hp + Math.round(damage * T.berserker.lifesteal));
+    if (effect === 'executioner' && target.hp > 0 && target.k !== 'boss' && target.hp < target.max * T.executioner.execute) target.hp = 0;
+    if (effect === 'executioner' && target.hp <= 0) u.g += T.executioner.gaugeRefund;
     if (live) reportAttack(run,h,target,damage);
     if (h.cls === 'guerreiro') recordActionPose(run,u,'guerreiro-ataque',live);
     feedback(target, '-' + damage, '', live);
@@ -1260,12 +1348,15 @@ function fightTick(run, team, live) {
     if (foe.g < 100) continue;
     foe.g -= 100;
     recordActionPose(run, foe, foeAttackPose(run, foe), live);
-    const front = survivors.filter(x => CL[x.h.cls].row === 'f');
-    const rear = survivors.filter(x => CL[x.h.cls].row === 'b');
-    const fifthFloorBossCast = specializationProfile(run) === 'g1-v1' && run.d === 'mina' && run.f === 5 && foe.k === 'boss';
-    const minaShamanAmbush = foe.k === 'xama' && specializationProfile(run) === 'g1-v1' && run.d === 'mina' && run.f >= 4;
-    const target = (minaShamanAmbush || fifthFloorBossCast) && rear.length
+    const front = survivors.filter(x => heroRow(x.h, run) === 'f');
+    const rear = survivors.filter(x => heroRow(x.h, run) === 'b');
+    const fifthFloorBossCast = minePressureRules(run) && run.d === 'mina' && run.f === 5 && foe.k === 'boss';
+    const minaShamanAmbush = foe.k === 'xama' && minePressureRules(run) && run.d === 'mina' && run.f >= 4;
+    let target = (minaShamanAmbush || fifthFloorBossCast) && rear.length
       ? sample(rear, randomStep(run)) : sample(foe.mag || !front.length ? survivors : front, randomStep(run));
+    // Bulwark: magic aimed at the back line goes to the shield instead.
+    const bulwark = foe.mag ? firstHolder(run, team, 'bulwark') : null;
+    if (bulwark && heroRow(target.h, run) === 'b') target = bulwark;
     const effect = specializationEffect(run, target.h);
     const magicalCounter = effect === 'archer_magic_counter' && !!foe.mag;
     const evasion = effect === 'fixture_effect_b' ? .15 : 0;
@@ -1288,6 +1379,12 @@ function fightTick(run, team, live) {
       foe.hp -= counterDamage;
       feedback(foe, '-' + counterDamage, '', live);
     }
+    if (effect === 'warden' && foe.mag) damage = Math.max(1, Math.round(damage * T.warden.magicTaken));
+    if (target.u.shield > 0) {
+      const absorbed = Math.min(target.u.shield, damage);
+      target.u.shield -= absorbed;
+      damage -= absorbed;
+    }
     target.u.hp = Math.max(0, target.u.hp - damage);
     if (magicalCounter) recordSpecializationCue(run, target.h, 'magic-counter', live, {foe:foe.k, counterDamage});
     if (live) reportIncoming(run,target.h,foe.k,damage);
@@ -1295,6 +1392,16 @@ function fightTick(run, team, live) {
     target.u.lastHitDamage = damage;
     feedback(target.u, '-' + damage, '', live);
     if (!target.u.hp && live) run.log.unshift(['fallen', target.h.n, foe.k, damage]);
+    // Warden: every spell that lands draws an answering shot that delays the caster.
+    const warden = foe.mag ? firstHolder(run, team, 'warden') : null;
+    if (warden && foe.hp > 0) {
+      const shot = hitDamage(run, warden.st.atk, foe.def, T.warden.counterAtk, offense);
+      foe.hp -= shot;
+      foe.g = Math.max(0, foe.g - T.warden.gaugePush);
+      if (live) reportAttack(run,warden.h,foe,shot);
+      recordSpecializationCue(run, warden.h, 'warden-counter', live, {foe:foe.k, counterDamage:shot});
+      feedback(foe, '-' + shot, '', live);
+    }
   }
 }
 
@@ -1465,19 +1572,33 @@ function chooseRoute(preview) {
   return sample(pool, Math.random()).seed;
 }
 </script>
-<script>/* Temporary playtest choices. Final names and tuning remain with design. */
-const specializationRecords = minePlaytest ? [
-  {schemaVersion:1,id:'arqueiro-ofensivo',baseClassId:'arqueiro',name:{'pt-BR':'Ofensiva',en:'Offensive'},tradeoff:{'pt-BR':'A primeira flecha contra cada inimigo íntegro causa o dobro de dano.','en':'The first arrow against each unhurt enemy deals double damage.'},effectKey:'archer_opening_burst',unlockKey:'fixture_unlock',artKey:'ofensiva'},
-  {schemaVersion:1,id:'arqueiro-defensivo',baseClassId:'arqueiro',name:{'pt-BR':'Defensiva',en:'Defensive'},tradeoff:{'pt-BR':'Ao ser atingido por magia, o arqueiro recebe metade do dano final (mín. 1) e contra-ataca com 25% do ATQ.','en':'When hit by magic, the archer takes half the final damage (minimum 1) and counterattacks for 25% of ATK.'},effectKey:'archer_magic_counter',unlockKey:'fixture_unlock',artKey:'defensiva'}
-] : [];
+<script>/* Class specializations (proposal in PR #71). Names, effects and numbers are provisional for
+   direction and Ian; the numbers live in SPECIALIZATION_TUNING in combat.js. */
+const specializationRecords = [
+  {schemaVersion:1,rulesVersion:1,id:'warrior-bulwark',baseClassId:'guerreiro',name:{en:'Bulwark'},tradeoff:{en:'Spells aimed at the back line hit the Bulwark instead. Resistance ×1.75, but attack ×0.6.'},effectKey:'bulwark',unlockKey:'class_gate',artKey:'defensiva',homeContexts:['mine-4-5','forest']},
+  {schemaVersion:1,rulesVersion:1,id:'warrior-berserker',baseClassId:'guerreiro',name:{en:'Berserker'},tradeoff:{en:'Below half health: attack ×2.25 and heals for 25% of the damage dealt. Defense ×0.7.'},effectKey:'berserker',unlockKey:'class_gate',artKey:'ofensiva',homeContexts:['mine-1-3','boss']},
+  {schemaVersion:1,rulesVersion:1,id:'archer-hunter',baseClassId:'arqueiro',name:{'pt-BR':'Caçador',en:'Hunter'},tradeoff:{en:'Shots ignore evasion. ×2.5 damage against evasive enemies such as bats, ×0.8 against the rest.'},effectKey:'hunter',unlockKey:'class_gate',artKey:'cacador',homeContexts:['mine-1-3','bats']},
+  {schemaVersion:1,rulesVersion:1,id:'archer-warden',baseClassId:'arqueiro',name:{'pt-BR':'Sentinela',en:'Warden'},tradeoff:{en:'Every spell that hits an ally draws a shot at the caster that delays its next spell. Takes half damage from magic, but shoots a random target.'},effectKey:'warden',unlockKey:'class_gate',artKey:'defensiva',homeContexts:['mine-4-5','forest','crypt']},
+  {schemaVersion:1,rulesVersion:1,id:'mage-pyromancer',baseClassId:'mago',name:{en:'Pyromancer'},tradeoff:{en:'Area spells deal ×2 damage while 3 or more enemies stand, ×1.3 otherwise. Spells cost 9 mana instead of 6.'},effectKey:'pyromancer',unlockKey:'class_gate',artKey:'piromante',homeContexts:['forest','crypt']},
+  // Provisional display name "Invoker": "Arcanist" is also Sinina's role in the village.
+  {schemaVersion:1,rulesVersion:1,id:'mage-arcanist',baseClassId:'mago',name:{en:'Invoker'},tradeoff:{en:'No area damage: each spell hits one target for ×3 and ignores half its resistance. Aims at shamans, then the boss, then the toughest enemy.'},effectKey:'arcanist',unlockKey:'class_gate',artKey:'arcano',homeContexts:['boss']},
+  {schemaVersion:1,rulesVersion:1,id:'cleric-templar',baseClassId:'clerigo',name:{en:'Templar'},tradeoff:{en:'Fights in the front line with health and defense ×1.3. Healing past full health becomes a shield (up to 30% of max health). Heals cost 12 mana.'},effectKey:'templar',unlockKey:'class_gate',artKey:'templario',homeContexts:['mine-1-3','boss']},
+  {schemaVersion:1,rulesVersion:1,id:'cleric-druid',baseClassId:'clerigo',name:{en:'Druid'},tradeoff:{en:'When any ally drops below 85% health, heals every ally for a third of a normal heal. Weak against damage focused on one hero.'},effectKey:'druid',unlockKey:'class_gate',artKey:'druida',homeContexts:['mine-4-5','forest']},
+  {schemaVersion:1,rulesVersion:1,id:'assassin-stalker',baseClassId:'assassino',name:{en:'Stalker'},tradeoff:{en:'Goes for casters first; never misses them and deals ×2.5 damage to them. ×0.8 against everything else.'},effectKey:'stalker',unlockKey:'class_gate',artKey:'ofensiva',homeContexts:['mine-4-5','forest','crypt']},
+  {schemaVersion:1,rulesVersion:1,id:'assassin-executioner',baseClassId:'assassino',name:{en:'Executioner'},tradeoff:{en:'Strikes the weakest enemy: ×2.5 damage below 30% health, finishes non-bosses below 15%, and attacks again right after a kill.'},effectKey:'executioner',unlockKey:'class_gate',artKey:'defensiva',homeContexts:['mine-1-3','forest']}
+];
+// IDs used by the temporary archer choices before the specializations had English IDs.
+// Saves and presets are migrated; running expeditions keep the old IDs and resolve them here.
+const SPECIALIZATION_ALIASES = Object.freeze({'arqueiro-ofensivo':'archer-hunter','arqueiro-defensivo':'archer-warden'});
 </script>
 <script>// The engine registers supported rule keys here as implementations become available.
 const specializationRuleKeys = {
-  effectKeys: ['fixture_effect_a', 'fixture_effect_b', 'archer_opening_burst', 'archer_magic_counter'],
-  unlockKeys: ['fixture_unlock']
+  effectKeys: ['fixture_effect_a', 'fixture_effect_b', 'archer_opening_burst', 'archer_magic_counter',
+    'bulwark', 'berserker', 'hunter', 'warden', 'pyromancer', 'arcanist', 'templar', 'druid', 'stalker', 'executioner'],
+  unlockKeys: ['fixture_unlock', 'class_gate']
 };
 (function (root) {
-  const BASE_CLASSES = new Set(['guerreiro', 'arqueiro', 'mago', 'clerigo']);
+  const BASE_CLASSES = new Set(['guerreiro', 'arqueiro', 'mago', 'clerigo', 'assassino']);
   // EN is required; PT-BR is optional until translation (AGENTS.md language rule).
   const LANGUAGES = ['en'];
   const OPTIONAL_LANGUAGES = ['pt-BR'];
@@ -1504,25 +1625,58 @@ const specializationRuleKeys = {
       if (!effects.has(record.effectKey)) throw new Error(`Unknown effect key: ${record.effectKey}`);
       if (!unlocks.has(record.unlockKey)) throw new Error(`Unknown unlock key: ${record.unlockKey}`);
       for (const key of ['effectKey', 'unlockKey', 'artKey']) if (typeof record[key] !== 'string' || !record[key].trim()) throw new Error(`Invalid ${key} for ${record.id}`);
+      if ('rulesVersion' in record && (!Number.isInteger(record.rulesVersion) || record.rulesVersion < 1))
+        throw new Error(`Invalid rulesVersion for ${record.id}`);
+      if ('homeContexts' in record && (!Array.isArray(record.homeContexts) || record.homeContexts.some(context => typeof context !== 'string' || !context.trim())))
+        throw new Error(`Invalid homeContexts for ${record.id}`);
     }
-    return new Map(records.map(record => [record.id, Object.freeze({...record})]));
+    // rulesVersion lets a later "free respec when the rules change" policy compare a hero's
+    // choice against the record without a save migration.
+    return new Map(records.map(record => [record.id, Object.freeze({rulesVersion: 1, homeContexts: [], ...record})]));
+  }
+
+  // Respec policy (dossier §11, open). Only today's behaviour is implemented: a free swap at
+  // camp while no expedition runs. The other modes are declared so a decision only has to
+  // implement one function, and are rejected until direction picks one:
+  // - class-levels: switching costs class levels.
+  // - resource / cooldown: switching costs a resource or waits for a timer.
+  // - free-on-rules-change: free switch once when a record's rulesVersion changes.
+  // - learn-both: a hero keeps both specializations and swaps freely after learning both.
+  const RESPEC_MODES = Object.freeze(['free-at-camp']);
+  const DECLARED_RESPEC_MODES = Object.freeze(['class-levels', 'resource', 'cooldown', 'free-on-rules-change', 'learn-both']);
+
+  function createRespecPolicy(policy) {
+    const mode = policy?.mode;
+    if (!RESPEC_MODES.includes(mode)) throw new Error(`Respec mode "${mode}" is not decided`);
+    return Object.freeze({
+      mode,
+      canRespec: (hero, from, to, context = {}) => !!hero && !context.expeditionActive && from !== to,
+      applyRespec(hero, from, to) {
+        if (to) hero.specializationId = to;
+        else delete hero.specializationId;
+        return true;
+      }
+    });
   }
 
   function eligibleSpecializations(hero, registry, isUnlocked = () => true) {
-    return [...registry.values()].filter(record => record.baseClassId === hero.cls && isUnlocked(record.unlockKey));
+    return [...registry.values()].filter(record => record.baseClassId === hero.cls && isUnlocked(record.unlockKey, hero));
   }
 
-  function chooseSpecialization(hero, id, registry, expeditionActive = false, isUnlocked = () => true) {
+  function chooseSpecialization(hero, id, registry, expeditionActive = false, isUnlocked = () => true, policy = createRespecPolicy({mode: 'free-at-camp'})) {
     const record = registry.get(id);
-    if (expeditionActive || !record || record.baseClassId !== hero.cls || !isUnlocked(record.unlockKey)) return false;
-    hero.specializationId = record.id;
-    return true;
+    if (expeditionActive || !record || record.baseClassId !== hero.cls || !isUnlocked(record.unlockKey, hero)) return false;
+    if (hero.specializationId === record.id) return true;
+    if (!policy.canRespec(hero, hero.specializationId || null, record.id, {expeditionActive})) return false;
+    return policy.applyRespec(hero, hero.specializationId || null, record.id);
   }
 
   root.loadSpecializations = loadSpecializations;
   root.eligibleSpecializations = eligibleSpecializations;
   root.chooseSpecialization = chooseSpecialization;
-  if (typeof module !== 'undefined' && module.exports) module.exports = {loadSpecializations, eligibleSpecializations, chooseSpecialization};
+  root.createRespecPolicy = createRespecPolicy;
+  root.DECLARED_RESPEC_MODES = DECLARED_RESPEC_MODES;
+  if (typeof module !== 'undefined' && module.exports) module.exports = {loadSpecializations, eligibleSpecializations, chooseSpecialization, createRespecPolicy, DECLARED_RESPEC_MODES};
 })(globalThis);
 </script>
 <script>// Organized Inventory tab: resource sub-tabs, sorting presets, and persistent manual reordering.
@@ -1789,7 +1943,7 @@ function presetState() {
     for (const [heroId, specializationId] of Object.entries(p.specializationIds)) {
       const hero = S.heroes.find(h => h.id === Number(heroId));
       const record = typeof SPECIALIZATIONS !== 'undefined' ? SPECIALIZATIONS.get(specializationId) : null;
-      if (!hero || !record || record.baseClassId !== hero.cls || (typeof specializationUnlocked === 'function' && !specializationUnlocked(record.unlockKey))) {
+      if (!hero || !record || record.baseClassId !== hero.cls || (typeof specializationUnlocked === 'function' && !specializationUnlocked(record.unlockKey, hero))) {
         delete p.specializationIds[heroId];
       }
     }
@@ -1837,13 +1991,17 @@ function preparePresetSelection(preset) {
     if (!preset.heroIds.includes(hero.id) && !preset.automatic) return {hero, specializationId: hero.specializationId || null};
     const specializationId = preset.specializationIds[hero.id];
     const record = specializationId && typeof SPECIALIZATIONS !== 'undefined' ? SPECIALIZATIONS.get(specializationId) : null;
-    return {hero, specializationId: record?.baseClassId === hero.cls && specializationUnlocked(record.unlockKey) ? specializationId : null};
+    return {hero, specializationId: record?.baseClassId === hero.cls && specializationUnlocked(record.unlockKey, hero) ? specializationId : null};
   });
 }
 
 function commitPresetSelection(preset, next) {
+  // Switching formations at camp is a respec, so it goes through the same policy as the hero screen.
   for (const {hero, specializationId} of next) {
-    if (specializationId) hero.specializationId = specializationId;
+    const from = hero.specializationId || null;
+    if (from === specializationId) continue;
+    if (typeof RESPEC_POLICY !== 'undefined') RESPEC_POLICY.applyRespec(hero, from, specializationId);
+    else if (specializationId) hero.specializationId = specializationId;
     else delete hero.specializationId;
   }
   const changed = S.activePreset !== preset.id;
@@ -1935,8 +2093,8 @@ function presetSummaryText(preset) {
   const byId = new Map(S.heroes.map(h => [h.id, h]));
   const ids = preset.automatic ? S.heroes.slice(0, MAX_PARTY_SIZE).map(h => h.id) : preset.heroIds;
   const members = ids.map(id => byId.get(id)).filter(Boolean);
-  const front = members.filter(h => CL[h.cls].row === 'f').length;
-  const back = members.filter(h => CL[h.cls].row === 'b').length;
+  const front = members.filter(h => heroRow(h) === 'f').length;
+  const back = members.filter(h => heroRow(h) === 'b').length;
   return `${members.length}/${MAX_PARTY_SIZE} · ${tr('Frente', 'Front')} ${front} · ${tr('Retaguarda', 'Back')} ${back}`;
 }
 
@@ -1968,7 +2126,7 @@ function vPresetsPanel(lockedRun) {
     const full = !inCur && cur.heroIds.length >= MAX_PARTY_SIZE;
     const otherCount = presets.filter(p => p.id !== cur.id && p.heroIds.includes(h.id)).length;
     const cls = CL[h.cls];
-    const rowLabel = cls.row === 'f' ? tr('Frente', 'Front') : tr('Retaguarda', 'Back');
+    const rowLabel = heroRow(h) === 'f' ? tr('Frente', 'Front') : tr('Retaguarda', 'Back');
     return `<button type="button" class="preset-hero ${inCur ? 'on' : ''}" data-preset-hero="${h.id}" data-preset-id="${cur.id}" aria-pressed="${inCur}" ${full || lockedRun ? 'disabled' : ''}>
       ${unitSprite(h.cls)}
       <span class="preset-hero-info"><b>${h.n}</b><small>${cls.n} · ${rowLabel}${otherCount ? ` · +${otherCount}` : ''}</small></span>
@@ -2471,7 +2629,7 @@ function vStationPlot(artisan) {
 //   enemy tables, rewards). It is stamped on the save and on each expedition at departure,
 //   so a run in progress keeps the rules it started with across an update.
 (function (root) {
-  const SAVE_SCHEMA_VERSION = 7;
+  const SAVE_SCHEMA_VERSION = 8;
   const RULES_VERSION = 5;
   const BUILDINGS = ['forja', 'arcoaria', 'alquimista'];
   const MAX_BUILDING_LEVEL = 5;
@@ -2589,7 +2747,22 @@ function vStationPlot(artisan) {
     },
     // 6 -> 7: missing shards, enhancement levels and invested shards all count as zero.
     // Keep legacy material and equipment records intact.
-    save => save
+    save => save,
+    // 7 -> 8: the temporary archer choices became Hunter and Warden. Heroes and saved parties
+    // move to the new IDs; a running expedition keeps the IDs it departed with.
+    save => {
+      const renamed = { 'arqueiro-ofensivo': 'archer-hunter', 'arqueiro-defensivo': 'archer-warden' };
+      for (const hero of save.heroes) {
+        if (Object.hasOwn(renamed, hero.specializationId)) hero.specializationId = renamed[hero.specializationId];
+      }
+      for (const preset of Array.isArray(save.presets) ? save.presets : []) {
+        if (!isObject(preset?.specializationIds)) continue;
+        for (const [heroId, id] of Object.entries(preset.specializationIds)) {
+          if (Object.hasOwn(renamed, id)) preset.specializationIds[heroId] = renamed[id];
+        }
+      }
+      return save;
+    }
   ];
 
   function validate(save, version = save?.saveVersion ?? 0) {
@@ -2895,23 +3068,40 @@ const EN={
 const BOSSN=[tr('Guardião de cobre', 'Copper Guardian'),tr('Rainha cinzenta', 'Ash Queen'),tr('Coração da montanha', 'Heart of the Mountain'),tr('Colosso das profundezas', 'Colossus of the Deep')];
 const HN=['Aria','Bram','Celo','Dara','Ewan'];
 const SPECIALIZATIONS = loadSpecializations(specializationRecords, specializationRuleKeys);
-function specializationUnlocked(key) {
+// Provisional, for Ian to tune (class specializations proposal Q2). If specializations move to
+// act II, set npc to 'salvager'.
+const SPECIALIZATION_GATE = { npc: 'sinina', classLevel: 25 };
+const RESPEC_POLICY = createRespecPolicy({ mode: 'free-at-camp' });
+const resolveSpecializationId = id => SPECIALIZATION_ALIASES[id] || id;
+const G1_EFFECTS = { 'archer-hunter': 'archer_opening_burst', 'archer-warden': 'archer_magic_counter' };
+function specializationGate(hero) {
+  // The mine playtest starts before any rescue and keeps its floor-3 unlock.
+  if (minePlaytest) return { open: S.best >= 3, rescued: true, classLevel: clv(hero), required: 0 };
+  const isRescued = rescued(SPECIALIZATION_GATE.npc), level = hero ? clv(hero) : 0;
+  return { open: isRescued && !!hero && hero.cls !== 'recruta' && level >= SPECIALIZATION_GATE.classLevel,
+    rescued: isRescued, classLevel: level, required: SPECIALIZATION_GATE.classLevel };
+}
+function specializationUnlocked(key, hero) {
   if (key === 'fixture_unlock') return S.best >= 3;
+  if (key === 'class_gate') return !!hero && specializationGate(hero).open;
   return false;
 }
 function specializationEffect(run, hero) {
-  const id = run.specializations?.[hero.id];
+  const id = resolveSpecializationId(run.specializations?.[hero.id]);
   const record = SPECIALIZATIONS.get(id);
   if (specializationProfile(run) === 'legacy-specialization-v0') {
     if (record?.baseClassId !== hero.cls) return null;
-    return id === 'arqueiro-ofensivo' ? 'fixture_effect_a' : id === 'arqueiro-defensivo' ? 'fixture_effect_b' : null;
+    return id === 'archer-hunter' ? 'fixture_effect_a' : id === 'archer-warden' ? 'fixture_effect_b' : null;
   }
-  return record?.baseClassId === hero.cls ? record.effectKey : null;
+  if (record?.baseClassId !== hero.cls) return null;
+  // g1-v1 expeditions keep the temporary archer effects; the rest did not exist yet.
+  if (specializationProfile(run) === 'g1-v1') return G1_EFFECTS[id] ?? null;
+  return record.effectKey;
 }
 function selectHeroSpecialization(heroId, specializationId) {
   const hero = S.heroes.find(item => item.id === Number(heroId));
   const previous = hero?.specializationId;
-  if (!hero || !chooseSpecialization(hero, specializationId, SPECIALIZATIONS, !!S.dg, specializationUnlocked)) return false;
+  if (!hero || !chooseSpecialization(hero, specializationId, SPECIALIZATIONS, !!S.dg, specializationUnlocked, RESPEC_POLICY)) return false;
   if (typeof rememberPresetSpecialization === 'function' && !rememberPresetSpecialization(hero)) return false;
   if (previous !== specializationId) {
     window.playtestTelemetry?.milestone('first_specialization');
@@ -2921,8 +3111,8 @@ function selectHeroSpecialization(heroId, specializationId) {
   return true;
 }
 function specializationName(id, locale = language) {
-  const record = SPECIALIZATIONS.get(id);
-  return record?.name[locale] || '';
+  const record = SPECIALIZATIONS.get(resolveSpecializationId(id));
+  return record?.name[locale] || record?.name.en || '';
 }
 const ICON={luta:'<path d="M5 19l4-4M7 13l4 4M10 14L20 4V3h-1L9 13"/>',boss:'<path d="M3 18h18L19 7l-4 5-3-7-3 7-4-5z"/><path d="M3 21h18"/>',veio:'<path d="M4 20l9-9"/><path d="M6 8c4-4 9-4 13 0-3-1-6-1-9 1"/>',bau:'<rect x="3" y="9" width="18" height="11" rx="1"/><path d="M3 13h18M5 9c0-4 14-4 14 0M12 12v3"/>',fonte:'<path d="M12 3c4 6 6 9 6 12a6 6 0 0 1-12 0c0-3 2-6 6-12z"/>'};
 
@@ -3550,19 +3740,29 @@ function vStation(key) {
     ${sk==='runa'?`<p class="hint station-hint">${ENCHANT_HINT}</p>`:''}${rows}
   </section>${vGearUpgrades(artisan)}`;
 }
+function specializationLockText(hero) {
+  const gate = specializationGate(hero);
+  if (minePlaytest) return tr('Desbloqueia ao concluir o andar 3.','Unlocks after clearing floor 3.');
+  const npc = ARTISANS[SPECIALIZATION_GATE.npc]?.name || SPECIALIZATION_GATE.npc;
+  const steps = [];
+  if (!gate.rescued) steps.push(tr(null, `rescue ${npc}`));
+  if (gate.classLevel < gate.required) steps.push(tr(null, `reach ${CL[hero.cls].n} level ${gate.required} (now ${gate.classLevel})`));
+  return tr(null, `Locked: ${steps.join(' and ')}.`);
+}
 function specializationPicker(hero, lockedRun) {
-  if (hero.cls !== 'arqueiro') return '';
+  if (hero.cls === 'recruta') return '';
   const options = [...SPECIALIZATIONS.values()].filter(option => option.baseClassId === hero.cls);
   if (!options.length) return '';
-  const unlocked = options.some(option => specializationUnlocked(option.unlockKey));
+  const unlocked = options.some(option => specializationUnlocked(option.unlockKey, hero));
   window.playtestTelemetry?.milestone('first_specialization_seen', { unlocked });
   if (unlocked) window.playtestTelemetry?.milestone('first_specialization_unlocked_seen');
   const selected = pendingSpecialization?.heroId === hero.id ? pendingSpecialization.id : (hero.specializationId || '');
-  const blocked = lockedRun ? tr('Indisponível durante uma expedição.','Unavailable during an expedition.') : !unlocked ? tr('Desbloqueia ao concluir o andar 3.','Unlocks after clearing floor 3.') : '';
+  const blocked = lockedRun ? tr('Indisponível durante uma expedição.','Unavailable during an expedition.') : !unlocked ? specializationLockText(hero) : '';
   const active = options.find(option => option.id === selected);
-  return `<section class="spec-picker" aria-label="${tr('Especialização do arqueiro','Archer specialization')}">
-    <div class="spec-picker-head"><b>${tr('Teste de especialização','Specialization playtest')}</b><span>${blocked}</span></div>
-    <div class="spec-grid">${options.map(option => `<button type="button" class="spec-card ${selected===option.id?'on':''}" style="--c:${option.id.endsWith('ofensivo')?'var(--min)':'var(--up)'}" data-spec-preview="${option.id}" data-h="${hero.id}" aria-pressed="${selected===option.id}" ${blocked?'disabled':''}><img class="spec-badge" src="${artUrl('specializations',option.artKey)}" width="24" height="24" alt=""><span class="spec-meta"><b>${localized(option.name)}${hero.specializationId===option.id?' · ✓':''}</b><span class="spec-tradeoff">${localized(option.tradeoff)}</span></span></button>`).join('')}</div>
+  const colors = ['var(--min)', 'var(--up)'];
+  return `<section class="spec-picker" aria-label="${tr(null,`${CL[hero.cls].n} specialization`)}">
+    <div class="spec-picker-head"><b>${minePlaytest ? tr('Teste de especialização','Specialization playtest') : tr(null,'Specialization')}</b><span>${blocked}</span></div>
+    <div class="spec-grid">${options.map((option, index) => `<button type="button" class="spec-card ${selected===option.id?'on':''}" style="--c:${colors[index % colors.length]}" data-spec-preview="${option.id}" data-h="${hero.id}" aria-pressed="${selected===option.id}" ${blocked?'disabled':''}><img class="spec-badge" src="${artUrl('specializations',option.artKey)}" width="24" height="24" alt=""><span class="spec-meta"><b>${localized(option.name)}${hero.specializationId===option.id?' · ✓':''}</b><span class="spec-tradeoff">${localized(option.tradeoff)}</span></span></button>`).join('')}</div>
     <div class="spec-actions"><small>${active ? tr('Prévia da escolha','Choice preview')+': '+localized(active.name) : tr('Sem escolha confirmada','No confirmed choice')}</small><span><button type="button" class="btn ghost" data-spec-cancel="${hero.id}" ${!pendingSpecialization||pendingSpecialization.heroId!==hero.id?'disabled':''}>${tr('Cancelar','Cancel')}</button> <button type="button" class="btn spec-confirm" data-spec-confirm="${hero.id}" ${blocked||!pendingSpecialization||pendingSpecialization.heroId!==hero.id||pendingSpecialization.id===hero.specializationId?'disabled':''}>${tr('Confirmar escolha','Confirm choice')}</button></span></div>
   </section>`;
 }
@@ -3572,7 +3772,7 @@ function vHerois(){const lockedRun=!!S.dg;
     const previewClass = !lockedRun && CL[pendingClass] ? pendingClass : null;
     const roleText = previewClass
       ? CL[previewClass].n + tr(' · prévia', ' · preview')
-      : C.n + (h.cls === 'recruta' ? '' : ' · ' + (C.row === 'f' ? tr('frente', 'front') : tr('retaguarda', 'back')));
+      : C.n + (h.cls === 'recruta' ? '' : ' · ' + (heroRow(h) === 'f' ? tr('frente', 'front') : tr('retaguarda', 'back')));
     const opts=sl=>{const equipped = gear(h.eq[sl]), disabled=lockedRun||h.cls==='recruta';
       const slotName=sl==='arma'?tr('Arma','Weapon'):tr('Armadura','Armor');
       return`<div class="eq-slot"><b>${slotName}</b><span class="slot-field">${equipped ? gearIcon(equipped) : ''}<button type="button" class="gear-slot-button" data-eq-open="${sl}" data-h="${h.id}" aria-label="${slotName}: ${equipped?gearName(equipped):h.cls==='recruta'?tr('Escolha a classe','Choose a class'):tr('Nada','None')}" aria-haspopup="dialog" aria-expanded="${equipmentMenu?.heroId===h.id&&equipmentMenu.slot===sl}" ${disabled?'disabled':''}>${equipped?gearName(equipped):h.cls==='recruta'?tr('Escolha a classe','Choose a class'):tr('Nada','None')}</button></span>${equipped ? `<small class="slot-stats">${sfmt(istats(equipped))}</small>` : ''}${equipmentMenuMarkup(h,sl,disabled)}</div>`};
@@ -3624,7 +3824,14 @@ function specializationCueHistory(run) {
     const hero = S.heroes.find(h => h.id === cue.hero);
     const opening = cue.kind === 'opening';
     const magicCounter = cue.kind === 'magic-counter';
-    const art = opening || cue.kind === 'offensive' ? 'ofensiva' : 'defensiva';
+    const art = SPECIALIZATIONS.get(opening || cue.kind === 'offensive' ? 'archer-hunter' : 'archer-warden')?.artKey || 'defensiva';
+    if (cue.kind === 'evasive' || cue.kind === 'warden-counter') {
+      const record = SPECIALIZATIONS.get(cue.kind === 'evasive' ? 'archer-hunter' : 'archer-warden');
+      const text = cue.kind === 'evasive'
+        ? tr(null, `${hero?.n || 'Archer'} hit ${battleEnemyName(cue.foe,run)} through its evasion for ${cue.damage} damage.`)
+        : tr(null, `${hero?.n || 'Archer'} answered ${battleEnemyName(cue.foe,run)}’s spell for ${cue.counterDamage} damage and delayed its next cast.`);
+      return `<li><img src="${artUrl('specializations',record.artKey)}" width="24" height="24" alt=""><span>${text}</span></li>`;
+    }
     const message = opening
       ? tr(`${hero?.n || tr('Arqueiro','Archer')} causou o dobro de dano no primeiro disparo contra um inimigo íntegro.`,`${hero?.n || 'Archer'} dealt double damage with the opening shot against an unhurt enemy.`)
       : magicCounter
@@ -3755,7 +3962,7 @@ function vMasmorra(){
   <div class="dl">${DUN.map(dc).join('')}</div><p class="hint" style="margin-top:10px">${S.dg?tr(null,'The party is on an expedition. You can pick the next floor now and send it when the party returns.'):tr("Andares marcados embaixo têm chefe. Cada andar concluído libera o próximo.", "Underlined floors have bosses. Clear a floor to unlock the next one.")}</p></section>`;
   if(S.dg)return`<section class="panel active-expedition">${landscape(S.dg.d)}<div id="live">${vLive()}</div><div class="acts">${thenSel()}<button class="btn ghost" data-dg="abort">${tr("Recuar agora (metade do saque)", "Retreat now (keep half the loot)")}</button></div></section>
   <div class="acts browse-toggle"><button type="button" class="btn ghost" data-browse="1" aria-expanded="${browseDungeons}">${browseDungeons?tr(null,'Hide the other dungeons'):tr(null,'View all dungeons')}</button></div>${browseDungeons?dungeonList():''}`;
-  const row=r=>P.filter(h=>CL[h.cls].row===r).map(h=>unit(h.cls,h.n,`${CL[h.cls].n} · ${tr("Nv","Lv")} ${lvOf(h.xp)}`,CL[h.cls].c,1,1,0,0,0,{})).join('');
+  const row=r=>P.filter(h=>heroRow(h)===r).map(h=>unit(h.cls,h.n,`${CL[h.cls].n} · ${tr("Nv","Lv")} ${lvOf(h.xp)}`,CL[h.cls].c,1,1,0,0,0,{})).join('');
   const checkpoint = minePlaytest && sd.id === 'mina' && [3,4].includes(S.sel.f);
   const choice = checkpoint ? `<div class="test-choices">${[3,4].map(f => {
     const danger = f === 4;
