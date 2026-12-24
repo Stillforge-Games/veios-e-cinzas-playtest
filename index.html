@@ -730,17 +730,20 @@ details summary{cursor:pointer;color:var(--mute);font-size:14px}
 <script data-src="language.js">const playtestParam = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('playtest') : null;
 // ?playtest=new: new-game playtest from an empty save, with its own save and the local playtest log.
 // It also works on the published checkpoint build, which is marked data-playtest="mine".
+// ?playtest=village: checkpoint at the specialization gate, with its own save and the playtest log (#70).
 const newGamePlaytest = playtestParam === 'new';
-const minePlaytest = !newGamePlaytest && (document.documentElement.dataset?.playtest === 'mine' || playtestParam === 'mine');
+const villagePlaytest = playtestParam === 'village';
+const minePlaytest = !newGamePlaytest && !villagePlaytest && (document.documentElement.dataset?.playtest === 'mine' || playtestParam === 'mine');
 const paceOne = typeof location !== 'undefined' && new URLSearchParams(location.search).get('pace') === '1x';
 const saveKey = newGamePlaytest ? (paceOne ? 'veios-playtest-new-1x-v1' : 'veios-playtest-new-v1')
+  : villagePlaytest ? (paceOne ? 'veios-playtest-village-1x-v1' : 'veios-playtest-village-v1')
   : minePlaytest ? (paceOne ? 'veios-playtest-mine-1x-v1' : 'veios-playtest-mine-v1') : 'veios-cinzas-v4';
-const languageKey = newGamePlaytest || minePlaytest ? (paceOne ? 'veios-playtest-language-1x' : 'veios-playtest-language') : 'veios-language';
+const languageKey = newGamePlaytest || villagePlaytest || minePlaytest ? (paceOne ? 'veios-playtest-language-1x' : 'veios-playtest-language') : 'veios-language';
 const language = (() => {
   try {
     const stored = localStorage.getItem(languageKey);
     if (stored) return stored === 'en' ? 'en' : 'pt-BR';
-    return (minePlaytest || newGamePlaytest) && typeof navigator !== 'undefined' && /^en\b/i.test(navigator.language) ? 'en' : 'pt-BR';
+    return (minePlaytest || newGamePlaytest || villagePlaytest) && typeof navigator !== 'undefined' && /^en\b/i.test(navigator.language) ? 'en' : 'pt-BR';
   }
   catch { return 'pt-BR'; }
 })();
@@ -774,7 +777,7 @@ function setupLanguage() {
 }
 
 function resetLabel() {
-  return minePlaytest || newGamePlaytest ? tr('Reiniciar teste', 'Restart playtest') : tr('Novo jogo', 'New game');
+  return minePlaytest || newGamePlaytest || villagePlaytest ? tr('Reiniciar teste', 'Restart playtest') : tr('Novo jogo', 'New game');
 }
 </script>
 <script data-src="enchanting.js">// Each material is banked once, on a successful floor clear in its own dungeon.
@@ -807,6 +810,7 @@ function enchantWeapon(uid, source) {
   const success = Math.random() * 100 < enchantChance();
   S.mat[enchant.reagent]--;
   if (success) item.rune = source;
+  window.playtestTelemetry?.milestone('first_enchant_attempt', { success });
   S.lastEnchant = { uid, source, success };
   heroDirty = true;
   save();
@@ -2208,10 +2212,11 @@ function vPresetsPanel(lockedRun) {
 </script>
 <script data-src="telemetry.js">(() => {
   const newGame = typeof newGamePlaytest !== 'undefined' && newGamePlaytest;
-  if (!(minePlaytest || newGame) || typeof document === 'undefined' || typeof localStorage === 'undefined') return;
-  const mode = newGame ? 'new-game' : 'mine-checkpoint';
+  const village = typeof villagePlaytest !== 'undefined' && villagePlaytest;
+  if (!(minePlaytest || newGame || village) || typeof document === 'undefined' || typeof localStorage === 'undefined') return;
+  const mode = newGame ? 'new-game' : village ? 'village-checkpoint' : 'mine-checkpoint';
   const storageKey = `${saveKey}:telemetry-v1`;
-  const MAX_EVENTS = 200;
+  const MAX_EVENTS = 500;
   let closeLog = null;
   const now = () => Date.now();
   const empty = () => ({
@@ -2264,6 +2269,7 @@ function vPresetsPanel(lockedRun) {
     session.decisionTypes[type] = (session.decisionTypes[type] || 0) + 1;
     lastInteraction = now();
     persist();
+    if (DECISION_MILESTONES[type]) milestone(DECISION_MILESTONES[type]);
   };
   // Every clock at one instant, relative to report start. No absolute timestamps leave the device.
   const clocks = () => ({
@@ -2276,7 +2282,15 @@ function vPresetsPanel(lockedRun) {
     'first_reward', 'first_recipe', 'first_equip', 'first_class', 'first_send', 'first_synergy_send',
     'first_expedition_start', 'first_result', 'first_win', 'first_automation',
     'first_specialization_seen', 'first_specialization_unlocked_seen', 'first_specialization',
+    'first_rescue', 'first_queue_order', 'first_building_upgrade', 'first_salvage', 'first_gear_upgrade',
+    'first_enchant_attempt', 'first_enchant_success', 'first_retreat',
   ]);
+  // Village decisions that also mark a milestone the first time (#70).
+  const DECISION_MILESTONES = {
+    queue_count_choice: 'first_queue_order', building_upgrade: 'first_building_upgrade',
+    salvage_single: 'first_salvage', salvage_bulk: 'first_salvage', gear_upgrade: 'first_gear_upgrade',
+    successful_enchant: 'first_enchant_success',
+  };
   const plain = detail => {
     const out = {};
     for (const [key, value] of Object.entries(detail || {}))
@@ -2300,21 +2314,29 @@ function vPresetsPanel(lockedRun) {
     persist();
   };
   const expeditionStart = detail => {
+    // The next floor of a climb is not a departure: no event, and not an automatic send. Only its
+    // result is logged, which keeps a long climb inside MAX_EVENTS.
+    if (detail?.continued) return;
     event('expedition_start', detail);
     milestone('first_expedition_start', detail);
     if (detail?.explicit === false) milestone('first_automation', { then: detail.then });
     if (detail?.explicit && detail.equipped) milestone('first_synergy_send', detail);
   };
+  const rescue = detail => {
+    event('rescue', detail);
+    milestone('first_rescue', detail);
+  };
   const expeditionResult = detail => {
     event('expedition_result', detail);
-    if (detail?.outcome !== 'retreat') milestone('first_result', detail);
+    if (detail?.outcome === 'retreat') milestone('first_retreat', detail);
+    else milestone('first_result', detail);
     if (detail?.outcome === 'win') milestone('first_win', detail);
   };
   const offlineApplied = (elapsedMilliseconds, appliedMilliseconds) => {
     const elapsed = Number(elapsedMilliseconds), applied = Number(appliedMilliseconds);
     if (!Number.isFinite(elapsed) || !Number.isFinite(applied) || elapsed <= 0 || applied <= 0) return;
     session.offlineElapsedMs += elapsed;
-    session.offlineAppliedMs += Math.min(applied, 8 * 60 * 60 * 1000);
+    session.offlineAppliedMs += Math.min(applied, 24 * 60 * 60 * 1000); // The offline cap (offline.js capMs).
     persist();
   };
   const reset = () => {
@@ -2353,7 +2375,7 @@ function vPresetsPanel(lockedRun) {
       mode,
       session: current,
       definitions: {
-        mode: 'new-game: report starts when the empty save is created (?playtest=new); mine-checkpoint: report starts with the prepared Mine party',
+        mode: 'new-game: report starts when the empty save is created (?playtest=new); mine-checkpoint: report starts with the prepared Mine party; village-checkpoint: report starts with the prepared party at the specialization gate (?playtest=village)',
         chronologicalMs: 'wall-clock duration since this playtest report started, including hidden and offline periods',
         openMs: 'foreground visible time; includes foreground timer suspensions, which are also reported separately',
         interactionMs: 'foreground focused time in the 60 seconds after a trusted pointer or keyboard input; pointer inspections count as activity but not as decisions',
@@ -2365,8 +2387,9 @@ function vPresetsPanel(lockedRun) {
         firstSendMs: 'elapsed wall-clock time from report start to first accepted expedition send (same as milestones.first_send.chronologicalMs)',
         firstRecipeMs: 'elapsed wall-clock time to first completed crafted recipe',
         firstSpecializationMs: 'elapsed wall-clock time to first confirmed specialization choice',
-        milestones: 'first occurrence of each milestone, start = report start; each entry carries every clock (chronologicalMs, openMs, interactionMs, offlineElapsedMs, offlineAppliedMs) at that instant. Milestones not reached are absent. first_reward: first crafted item; its detail contains source="craft" and offline=true/false (there is no expedition-loot hook). first_recipe: first crafted item. first_equip: first item put on a hero. first_class: first class confirmed. first_send: first explicit send. first_synergy_send: first explicit send with any equipped item. first_expedition_start: first send of any kind. first_result: first win or defeat (retreats excluded). first_win: first cleared floor. first_automation: first automatic send from "repeat" or "advance". first_specialization_seen: specialization picker first shown on the Heroes tab. first_specialization_unlocked_seen: picker first shown with a choice available. first_specialization: first confirmed specialization',
-        events: `expedition_start and expedition_result in order, with every clock at that instant; up to ${MAX_EVENTS}, later ones counted in eventsDropped. gameMs is expedition game time at 1x (x20 does not change it); fast tells whether x20 was on at the send`,
+        milestones: 'first occurrence of each milestone, start = report start; each entry carries every clock (chronologicalMs, openMs, interactionMs, offlineElapsedMs, offlineAppliedMs) at that instant. Milestones not reached are absent. first_reward: first crafted item; its detail contains source="craft" and offline=true/false (there is no expedition-loot hook). first_recipe: first crafted item. first_equip: first item put on a hero. first_class: first class confirmed. first_send: first explicit send. first_synergy_send: first explicit send with any equipped item. first_expedition_start: first send of any kind. first_result: first win or defeat (retreats excluded). first_win: first cleared floor. first_automation: first automatic re-entry from "enter again" (the next floor of a climb does not count). first_specialization_seen: specialization picker first shown on the Heroes tab. first_specialization_unlocked_seen: picker first shown with a choice available. first_specialization: first confirmed specialization',
+        villageMilestones: 'first_rescue: first artisan rescued (artisan, dungeon, floor, offline). first_queue_order: first workshop order started. first_building_upgrade: first workshop level bought. first_salvage: first gear salvaged. first_gear_upgrade: first shard upgrade. first_enchant_attempt: first enchant attempt (success true/false). first_enchant_success: first successful enchant. first_retreat: first expedition ended by a retreat',
+        events: `expedition_start (once per climb), expedition_result (once per floor), rescue and offline_catch_up (one per catch-up, with its runs, outcomes, floors, crafts and rescues; runs during a catch-up are not logged one by one) in order, with every clock at that instant; up to ${MAX_EVENTS}, later ones counted in eventsDropped. gameMs is expedition game time at 1x (x20 does not change it); fast tells whether x20 was on at the send`,
         personalData: 'none; no names, free text, network requests, device details or random identifiers are exported',
       },
     };
@@ -2436,7 +2459,7 @@ function vPresetsPanel(lockedRun) {
     viewButton.hidden = false;
     viewButton.addEventListener('click', event => { if (event.isTrusted) openLog(); });
   }
-  window.playtestTelemetry = { milestone, event, expeditionStart, expeditionResult, offlineApplied, decision, reset, report };
+  window.playtestTelemetry = { milestone, event, expeditionStart, expeditionResult, rescue, offlineApplied, decision, reset, report };
   persist();
 })();
 </script>
@@ -2627,7 +2650,7 @@ function rescueLocation(artisan) {
 function artisanRescueHint(artisan) {
   const dungeon = dun(artisan.dungeon);
   const progress = Math.min(cleared(dungeon.id), artisan.floor);
-  const prerequisite = dunOpen(dungeon) ? '' : tr(null,`Clear ${dun(dungeon.req[0]).n} · Floor ${dungeon.req[1]} to open ${dungeon.n}.`);
+  const prerequisite = dunOpen(dungeon) ? '' : tr(null,`Clear ${dunReqText(dungeon)} to open ${dungeon.n}.`);
   return `<span>${tr(null,`Ruins. Rescue ${artisan.name} in ${rescueLocation(artisan)}.`)}</span>
     <span>${tr(null,`${progress}/${artisan.floor} floors cleared.`)}</span>${prerequisite ? `<span>${prerequisite}</span>` : ''}`;
 }
@@ -3751,9 +3774,11 @@ const RESPEC_POLICY = createRespecPolicy({ mode: 'free-at-camp' });
 // Specialization trials: once a hero passes the gate, clearing its class's trial floor with at
 // least one such hero in the party unlocks the choice for every hero of that class who meets
 // the class level. Set enabled to false to let the gate alone unlock. Provisional, for Ian to tune.
+// The Archer's trial moved from Forest 7 to Mine 7 (balance, 2026-12-20): one Mine trip now covers
+// the Warrior, Archer and Cleric trials; on Forest 7 it needed its own trip and came one visit late.
 const SPECIALIZATION_TRIALS = {
   enabled: true,
-  floors: { guerreiro: ['mina', 8], arqueiro: ['floresta', 7], mago: ['cripta', 6], clerigo: ['mina', 9], assassino: ['floresta', 8] }
+  floors: { guerreiro: ['mina', 8], arqueiro: ['mina', 7], mago: ['cripta', 6], clerigo: ['mina', 9], assassino: ['floresta', 8] }
 };
 const trialPassed = cls => !SPECIALIZATION_TRIALS.enabled || !SPECIALIZATION_TRIALS.floors[cls] || !!S.trials?.[cls];
 // Heroes in this party who would pass the trial on a win of this floor.
@@ -3871,7 +3896,40 @@ function mineCheckpoint() {
     sel:{d:'mina',f:3}, tab:'masmorra', fast:true
   });
 }
-function initialGame(){return minePlaytest?mineCheckpoint():demo()}
+// ?playtest=village (#70): the moment the specialization gate opens in a new game. Measured on the
+// climb build (#89): Sinina's Crypt 5 rescue came after Mine and Forest were cleared, with the two
+// starting heroes already past the gate's class level and the three later recruits still unclassed.
+// Provisional, for Ian to tune.
+const VILLAGE_CHECKPOINT = { cleared: { mina: 10, floresta: 10, cripta: 5 }, buildingLevel: 2, gearTier: 2,
+  heroes: [['guerreiro','espada','placas'],['arqueiro','arco','colete']],
+  materials: { cobre:60, pinho:60, quartzo:60, ferro:30, carvalho:30, ametista:30, brasa:2, resina:2, ectoplasma:2 } };
+function villageCheckpoint() {
+  const c = VILLAGE_CHECKPOINT, s = fresh(), level = SPECIALIZATION_GATE.classLevel, at = Date.now();
+  for (const d of DUN) s.cl[d.id] = Math.min(FLOORS, c.cleared[d.id] || 0);
+  s.best = Object.values(s.cl).reduce((sum, floors) => sum + floors, 0);
+  s.runs = s.best;
+  for (const artisan of Object.values(ARTISANS)) if (s.cl[artisan.dungeon] >= artisan.floor) s.npc[artisan.id] = { rescuedAt: at };
+  for (const key of CRAFT_BUILDINGS) { s.bld[key] = c.buildingLevel; s.queues[key] = Array(queueCapacityAtLevel(c.buildingLevel)).fill(null); }
+  s.mat = { ...c.materials };
+  for (const key of Object.keys(s.mat)) s.seen[key] = 1;
+  s.heroes = Array.from({ length: Math.min(5, 2 + UNL.filter(f => s.best >= f).length) }, (_, index) => newH(index));
+  for (const [index, [cls, weapon, armor]] of c.heroes.entries()) {
+    const arma = s.uid++, armadura = s.uid++;
+    s.gear.push({ u: arma, b: weapon, t: c.gearTier }, { u: armadura, b: armor, t: c.gearTier });
+    s.starter[cls] = 1;
+    Object.assign(s.heroes[index], { cls, xp: xpAt(level), cx: { [cls]: xpAt(level) }, eq: { arma, armadura } });
+  }
+  // The checkpoint opens the choice for both starting heroes: their class trials (Mine 8, Mine 7)
+  // count as passed, since the script asks the player to pick right away (#70, #91).
+  s.trials = Object.fromEntries(c.heroes.map(([cls]) => [cls, { passedAt: at }]));
+  // Later recruits wait outside the party, as after a natural unlock (#81). Their notices are left
+  // out so the Heroes tab opens on the specialization choice.
+  s.presets = [{ id: 1, name: tr('Grupo 1', 'Party 1'), heroIds: s.heroes.filter(hero => hero.cls !== 'recruta').map(hero => hero.id),
+    automatic: false, raid: false, specializationIds: {} }];
+  s.activePreset = 1;
+  return Object.assign(s, { sel: { d: 'cripta', f: Math.min(FLOORS, s.cl.cripta + 1) }, tab: 'vila', fast: !paceOne });
+}
+function initialGame(){return minePlaytest?mineCheckpoint():villagePlaytest?villageCheckpoint():demo()}
 
 const gear=u=>S.gear.find(g=>g.u===u);
 const expeditionGearIds=()=>{
@@ -4106,9 +4164,9 @@ function stepQueues(dt) {
 
 /* masmorra */
 const DUN=[
- {id:'mina',n:tr('Mina abandonada', 'Abandoned Mine'),off:0,floorMs:300000,foes:['saque','morcego','golem'],boss:[tr('Guardião de cobre', 'Copper Guardian'),tr('Rei dos túneis', 'Tunnel King')],loot:'ore',req:null,d:tr('Saqueadores, morcegos e golens. Rende minério.', 'Raiders, bats, and golems. Drops ore.')},
- {id:'floresta',n:tr('Floresta cinzenta', 'Ashen Forest'),off:5,floorMs:300000,foes:['saque','morcego','xama'],boss:[tr('Rainha cinzenta', 'Ash Queen'),tr('Ancião das raízes', 'Elder of Roots')],loot:'wood',req:['mina',5],d:tr('Morcegos e xamãs. Rende madeira.', 'Bats and shamans. Drops wood.')},
- {id:'cripta',n:tr('Cripta arcana', 'Arcane Crypt'),off:10,floorMs:300000,foes:['espectro','xama','golem'],boss:[tr('Coração da montanha', 'Heart of the Mountain'),tr('Lich esquecido', 'Forgotten Lich')],loot:'gem',req:['floresta',5],d:tr('Espectros, xamãs e golens. Rende cristais.', 'Wraiths, shamans, and golems. Drops crystals.')}];
+ {id:'mina',n:tr('Mina abandonada', 'Abandoned Mine'),off:0,floorMs:300000,foes:['saque','morcego','golem'],boss:[tr('Guardião de cobre', 'Copper Guardian'),tr('Rei dos túneis', 'Tunnel King')],loot:'ore',req:[],d:tr('Saqueadores, morcegos e golens. Rende minério.', 'Raiders, bats, and golems. Drops ore.')},
+ {id:'floresta',n:tr('Floresta cinzenta', 'Ashen Forest'),off:5,floorMs:300000,foes:['saque','morcego','xama'],boss:[tr('Rainha cinzenta', 'Ash Queen'),tr('Ancião das raízes', 'Elder of Roots')],loot:'wood',req:[['mina',5]],d:tr('Morcegos e xamãs. Rende madeira.', 'Bats and shamans. Drops wood.')},
+ {id:'cripta',n:tr('Cripta arcana', 'Arcane Crypt'),off:10,floorMs:300000,foes:['espectro','xama','golem'],boss:[tr('Coração da montanha', 'Heart of the Mountain'),tr('Lich esquecido', 'Forgotten Lich')],loot:'gem',req:[['mina',10],['floresta',10]],d:tr('Espectros, xamãs e golens. Rende cristais.', 'Wraiths, shamans, and golems. Drops crystals.')}];
 const RAREOF={mina:'fragmento',floresta:'semente',cripta:'nucleo'};
 const FLOORS=10,FLOOR_MS=600000,WAVES=8,LEGACY_WAVES=4;
 // Floor length per dungeon (direction, 2026-12-07): the starting dungeons take 5 minutes a floor and
@@ -4120,7 +4178,11 @@ const runFloorMs=run=>run?.ms||FLOOR_MS;
 const newClimb=from=>({from,bag:{},xp:0,rescued:[]});
 const dun=id=>DUN.find(d=>d.id===id);
 const cleared=id=>S.cl[id]||0;
-const dunOpen=D=>!D.req||cleared(D.req[0])>=D.req[1];
+// req: every [dungeon, floor] that must be cleared first. The Crypt waits for both bosses (balance,
+// 2026-12-20): with Forest 5 an unbroken first-session climb rescued Sinina at 2.4 h. A dungeon
+// with a floor already cleared stays open, so saves from the older requirement keep their access.
+const dunOpen=D=>cleared(D.id)>0||D.req.every(([d,f])=>cleared(d)>=f);
+const dunReqText=D=>D.req.map(([d,f])=>`${dun(d).n} · ${tr('Andar','Floor')} ${f}`).join(tr(null,' and '));
 const lvlD=(D,f)=>D.off+f;
 const tierOf=x=>x<6?1:x<12?2:3;
 const party=()=>typeof activePresetHeroes==='function'?activePresetHeroes():S.heroes.slice(0,5);
@@ -4142,7 +4204,8 @@ function send(id, floor = 1, explicit = true, climb = null) {
   S.dg.startOdds = preview.chance;
   if (explicit) { window.playtestTelemetry?.milestone('first_send'); window.playtestTelemetry?.decision('expedition_send'); }
   S.sel = { d: id, f: floor };
-  window.playtestTelemetry?.expeditionStart({ dungeon: id, floor, explicit, then: S.then, fast: !!S.fast, offline: quiet,
+  // continued: the next floor of the same climb, not a new departure.
+  window.playtestTelemetry?.expeditionStart({ dungeon: id, floor, explicit, continued: !!climb && floor > climb.from, then: S.then, fast: !!S.fast, offline: quiet,
     heroes: roster.length, equipped: roster.some(hero => hero.eq?.arma != null || hero.eq?.armadura != null) });
   if (!quiet) save();
 }
@@ -4185,6 +4248,7 @@ function finish(ok, abort, clearedAt = Date.now(), rescues = null) {
   }
   const firstClear = ok && !abort && R.f > cleared(R.d);
   const rescuedIds = firstClear ? rescueArtisan(R.d,R.f,clearedAt) : [];
+  for (const artisan of rescuedIds) window.playtestTelemetry?.rescue({artisan,dungeon:R.d,floor:R.f,offline:quiet});
   const trials = ok && !abort ? passTrials(R, expeditionParty(R), clearedAt) : [];
   if (firstClear) {
     S.cl[R.d] = R.f;
@@ -4714,7 +4778,7 @@ function dungeonDrops(D) {
 function vMasmorra(){
   if(!S.sel||!dunOpen(dun(S.sel.d))||S.sel.f>cleared(S.sel.d)+1){const D=DUN.filter(dunOpen).find(d=>cleared(d.id)<FLOORS)||DUN[0];S.sel={d:D.id,f:Math.min(FLOORS,cleared(D.id)+1)}}
   const lr=S.lastRun,P=party(),sd=dun(S.sel.d);
-  const dc=D=>{const op=dunOpen(D),here=activeExpeditions().filter(run=>run.d===D.id).map(run=>run.f),rescues=artisansIn(D.id);return`<div class="dc ${op?'':'lk'} ${here.length?'occupied':''}">${landscape(D.id)}<div class="ph"><h3>${D.n}</h3><small>${op?cleared(D.id)+'/'+FLOORS+tr(' andares', ' floors'):tr('Destrava com ', 'Unlocks after ')+dun(D.req[0]).n+tr(' andar ', ' floor ')+D.req[1]}</small></div>${dungeonPresence(D)}<p class="hint">${D.d} ${tr("Inimigos nível","Enemy levels")} ${D.off+1}–${D.off+FLOORS}.</p>${dungeonDrops(D)}
+  const dc=D=>{const op=dunOpen(D),here=activeExpeditions().filter(run=>run.d===D.id).map(run=>run.f),rescues=artisansIn(D.id);return`<div class="dc ${op?'':'lk'} ${here.length?'occupied':''}">${landscape(D.id)}<div class="ph"><h3>${D.n}</h3><small>${op?cleared(D.id)+'/'+FLOORS+tr(' andares', ' floors'):tr('Destrava com ', 'Unlocks after ')+dunReqText(D)}</small></div>${dungeonPresence(D)}<p class="hint">${D.d} ${tr("Inimigos nível","Enemy levels")} ${D.off+1}–${D.off+FLOORS}.</p>${dungeonDrops(D)}
     <div class="fls">${Array.from({length:FLOORS},(_,i)=>{
       const f=i+1,av=op&&f<=cleared(D.id)+1,artisan=rescues.find(record=>record.floor===f);
       const label=artisan
@@ -4823,20 +4887,36 @@ function catchUpCompute(now,onProgress){
   if(el===0)return null;
   const off=offlineCredit(el),endedAt=now-el+off,tally=offlineTally={wins:0,defeats:0,retreats:0};let summary=null;
   // Short absences replay every tick; longer ones are projected from route results (offline.js).
+  // Telemetry stays off while catching up, as in the worker (offline-worker.js skips telemetry.js),
+  // so the page and the worker log the same thing: catchUpTelemetry records it from the result.
+  const telemetry=window.playtestTelemetry;window.playtestTelemetry=undefined;
   try{SaveSystem.applyAtomically(()=>S,v=>{S=v},()=>{if(off<OFFLINE_PROJECTION.exactBelowMs){quiet=true;stepGameTime(off,endedAt)}else summary=catchUpProjected(off,endedAt,onProgress)})}
-  finally{quiet=false;offlineTally=null}
+  finally{quiet=false;offlineTally=null;window.playtestTelemetry=telemetry}
   return{el,off,summary,tally};
 }
 function catchUpReport(result,before){
   const {el,off}=result,m0=before.mat,b0=before.best;lastCatchUp=result.summary;heroDirty=true;
   window.playtestTelemetry?.offlineApplied(el,off);
+  const away=returnSummary(before,S,result);
+  catchUpTelemetry(away);
   // The return screen (return-screen.js) replaces the toast for absences it covers.
-  if(typeof showReturnScreen==='function'&&showReturnScreen(returnSummary(before,S,result)))return;
+  if(typeof showReturnScreen==='function'&&showReturnScreen(away))return;
   const g=Object.keys(S.mat).filter(k=>(S.mat[k]||0)!==(m0[k]||0)).map(k=>{const x=(S.mat[k]||0)-(m0[k]||0);return(x>0?'+':'')+x+' '+nm(k)});
   if(S.best>b0)g.unshift(`${S.best-b0} ${tr("andar(es) concluído(s)","floor(s) cleared")}`);
   const rescues = rescueNotice(Object.keys(S.npc).filter(id => !before.npc.includes(id)));
   if(rescues)g.push(rescues);
   if((el>5000||rescues)&&g.length)setTimeout(()=>toast(`${tr("Tempo fora","Time away")} · ${Math.round(off/60000)} min · ${g.join(', ')}`),300);
+}
+// One record per catch-up, built from the save before and after it, whichever side computed it.
+function catchUpTelemetry(away){
+  const t=window.playtestTelemetry;if(!t)return;
+  const crafted=away.crafted.reduce((n,c)=>n+c.count,0);
+  t.event?.('offline_catch_up',{awayMs:away.awayMs,creditedMs:away.creditedMs,fidelity:away.fidelity,runs:away.runs,wins:away.wins,defeats:away.defeats,retreats:away.retreats,
+    floors:away.floors.map(f=>f.d+'/'+f.from+'-'+f.to),crafted,rescued:away.rescued});
+  for(const artisan of away.rescued)t.rescue?.({artisan,dungeon:ARTISANS[artisan]?.dungeon,floor:ARTISANS[artisan]?.floor,offline:true});
+  if(away.wins+away.defeats)t.milestone?.('first_result',{offline:true});
+  if(away.wins)t.milestone?.('first_win',{offline:true});
+  if(crafted){t.milestone?.('first_reward',{source:'craft',offline:true});t.milestone?.('first_recipe',{offline:true})}
 }
 function catchUp(now){
   const before=returnSnapshot(S);let result;
@@ -5009,7 +5089,7 @@ $('#reset').addEventListener('click', e => {
   const button = e.target;
   if (!button.dataset.armed) {
     button.dataset.armed = 'yes';
-    button.textContent = minePlaytest ? tr('Voltar à escolha inicial?', 'Restore the starting party?') : tr('Confirmar: apagar tudo?', 'Confirm reset?');
+    button.textContent = minePlaytest || villagePlaytest ? tr('Voltar à escolha inicial?', 'Restore the starting party?') : tr('Confirmar: apagar tudo?', 'Confirm reset?');
     resetTimer = setTimeout(() => { delete button.dataset.armed; button.textContent = resetLabel(); }, 4000);
     return;
   }
@@ -5026,7 +5106,7 @@ $('#reset').addEventListener('click', e => {
   $('#fast').checked = S.fast;
   save();
   render();
-  toast(minePlaytest ? tr('Grupo pronto para o próximo teste.', 'Party ready for the next playtest.') :
+  toast(minePlaytest || villagePlaytest ? tr('Grupo pronto para o próximo teste.', 'Party ready for the next playtest.') :
     tr(null, 'Starting party ready.'));
 });
 
