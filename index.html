@@ -205,6 +205,20 @@ th{color:var(--mute);font-weight:600;font-size:13px}
 .en span{color:var(--mute);text-align:right}
 #toast{position:fixed;left:50%;bottom:max(16px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;font-weight:800;opacity:0;transition:opacity .3s;pointer-events:none;max-width:calc(100vw - 32px);z-index:9}
 #toast.on{opacity:1}
+#returning{position:fixed;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.55);color:#fff;font-weight:800;font-size:18px;z-index:10}
+#returning[hidden]{display:none}
+#return-screen{position:fixed;inset:0;display:grid;place-items:center;padding:12px;background:rgba(0,0,0,.55);z-index:11;overflow:auto}
+#return-screen[hidden]{display:none}
+.rs-card{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:16px;width:min(100%,420px);max-height:calc(100dvh - 24px);overflow:auto;display:grid;gap:10px}
+.rs-card h2{margin:0;font-size:20px}.rs-card h3{margin:0 0 4px;font-size:14px;color:var(--mute)}
+.rs-time{margin:0;color:var(--mute)}
+.rs-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.rs-list{margin:0;padding-left:18px;display:grid;gap:2px}
+.rs-chips{display:flex;flex-wrap:wrap;gap:6px;margin:0}
+.rs-chip{background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:2px 8px;font-size:13px}
+.rs-spent{color:var(--mute)}
+.rs-next{margin:0}
+.rs-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 footer{color:var(--mute);font-size:13px;margin-top:20px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center}
 [hidden]{display:none!important}
 @media(max-width:600px){.bt{gap:8px}.u{padding:6px 8px}.door{min-height:160px;padding:18px 4px 10px}.doors{gap:6px}.status{grid-template-columns:1fr}}
@@ -694,8 +708,10 @@ details summary{cursor:pointer;color:var(--mute);font-size:14px}
   <footer><span id="save-note"></span></footer>
 </div>
 <div id="toast"></div>
+<div id="returning" role="status" aria-live="polite" hidden></div>
+<div id="return-screen" hidden></div>
 
-<script>const playtestParam = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('playtest') : null;
+<script data-src="language.js">const playtestParam = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('playtest') : null;
 // ?playtest=new: new-game playtest from an empty save, with its own save and the local playtest log.
 // It also works on the published checkpoint build, which is marked data-playtest="mine".
 const newGamePlaytest = playtestParam === 'new';
@@ -734,8 +750,8 @@ function setupLanguage() {
     'You are the god of the mountain. Forge the gear and choose who descends into the dungeon.'
   );
   document.querySelector('#save-note').textContent = tr(
-    'Salvo neste navegador. Ofícios e masmorra rendem até 8h offline.',
-    'Saved in this browser. Professions and expeditions progress for up to 8 hours offline.'
+    'Salvo neste navegador. Ofícios e masmorra rendem até 24h offline.',
+    'Saved in this browser. Professions and expeditions progress for up to 24 hours offline.'
   );
   document.querySelector('#speed-label').textContent = tr('Masmorra ×20 (teste)', 'Dungeon ×20 (playtest)');
   document.querySelector('#reset').textContent = resetLabel();
@@ -745,7 +761,7 @@ function resetLabel() {
   return minePlaytest || newGamePlaytest ? tr('Reiniciar teste', 'Restart playtest') : tr('Novo jogo', 'New game');
 }
 </script>
-<script>// Each material is banked once, on a successful floor clear in its own dungeon.
+<script data-src="enchanting.js">// Each material is banked once, on a successful floor clear in its own dungeon.
 const ENCHANTMENTS = {
   mina: { rune: tr('Fio de Brasa', 'Ember Edge'), reagent: 'brasa',
     material: tr('Brasa de cobre', 'Copper ember'), stats: {atk: 5} },
@@ -812,7 +828,7 @@ function enchantWorkshop() {
     <div class="rune-grid">${recipes}</div>`;
 }
 </script>
-<script>let runeCueUntil = 0;
+<script data-src="activity.js">let runeCueUntil = 0;
 let runeCueSource = null;
 const activityStrip = {frg:'forja',arc:'arcoaria',enc:'arcano'};
 let returnTimeline = { key: null, startedAt: 0 };
@@ -940,7 +956,7 @@ function runeCueRemaining() {
   return Math.max(0, runeCueUntil - Date.now());
 }
 </script>
-<script>// Forecasts and live expeditions fight the same encounter routes with the same clock.
+<script data-src="combat.js">// Forecasts and live expeditions fight the same encounter routes with the same clock.
 const ROUTE_COUNT = 20;
 const TICK_MS = 100;
 const previewCache = new Map();
@@ -1007,7 +1023,17 @@ function makeExpedition(dungeon, floor, heroes, seed) {
   return run;
 }
 
+// Stats only change with level, class level and equipment, and equipment is locked during an
+// expedition. Reinforcements rebuild the team many times per wave, so reuse the computed stats.
+const expeditionStatsCache = new Map();
+function expeditionStatsKey(run, hero) {
+  const item = slot => { const it = gear(hero.eq[slot]); return it ? it.b + it.t + ':' + (it.rune || '') + ':' + (Number(it.up) || 0) : ''; };
+  return hero.id + '|' + lvOf(hero.xp) + '|' + hero.cls + '|' + clv(hero) + '|' + item('arma') + '|' + item('armadura') + '|' + specializationProfile(run) + '|' + (specializationEffect(run, hero) || '');
+}
 function expeditionStats(run, hero) {
+  const key = expeditionStatsKey(run, hero);
+  const cached = expeditionStatsCache.get(key);
+  if (cached) return { ...cached };
   const stats = hs(hero);
   if (specializationProfile(run) === LEGACY_SPECIALIZATION_PROFILE) {
     const armor = gear(hero.eq.armadura);
@@ -1020,6 +1046,8 @@ function expeditionStats(run, hero) {
   if (effect === 'bulwark') { stats.res = Math.round(stats.res * tuning.res); stats.atk = Math.round(stats.atk * tuning.atk); }
   if (effect === 'berserker') stats.def = Math.round(stats.def * tuning.def);
   if (effect === 'templar') { stats.hp = Math.round(stats.hp * tuning.hp); stats.def = Math.round(stats.def * tuning.def); }
+  if (expeditionStatsCache.size > 2000) expeditionStatsCache.clear();
+  expeditionStatsCache.set(key, { ...stats });
   return stats;
 }
 
@@ -1233,13 +1261,16 @@ function fightTick(run, team, live) {
   const offense = run.tactic === 'guard' ? 1 : run.tactic === 'assault' || run.combatProfile === 'fixed-attack-v1' ? 1.1 : 1;
   const incoming = run.tactic === 'guard' ? .9 : 1;
   const T = SPECIALIZATION_TUNING;
-  for (const { h, u, st } of team) {
-    const targets = foes.filter(e => e.hp > 0);
-    if (u.hp <= 0 || !targets.length) continue;
+  for (const member of team) {
+    const { h, u, st } = member;
+    // Most ticks nobody acts: test for a living foe without allocating, and keep the
+    // per-hero gauge step on the team member (equipment cannot change mid-expedition).
+    if (u.hp <= 0 || !foes.some(e => e.hp > 0)) continue;
     u.g += run.pacing === 'checkpoint-v2'
-      ? TICK_MS * 100 / (1000 * attackInterval(h, st))
+      ? member.gaugeStep ??= TICK_MS * 100 / (1000 * attackInterval(h, st))
       : st.spd;
     if (u.g < 100) continue;
+    const targets = foes.filter(e => e.hp > 0);
     u.g -= 100;
     u.mp = Math.min(st.mp, u.mp + st.mp * .04);
     const effect = specializationEffect(run, h);
@@ -1342,11 +1373,11 @@ function fightTick(run, team, live) {
     recordShot(run, h, target, damage, live);
   }
   for (const foe of foes) {
-    const survivors = team.filter(x => x.u.hp > 0);
-    if (foe.hp <= 0 || !survivors.length) continue;
+    if (foe.hp <= 0 || !team.some(x => x.u.hp > 0)) continue;
     foe.g += foe.spd;
     if (foe.g < 100) continue;
     foe.g -= 100;
+    const survivors = team.filter(x => x.u.hp > 0);
     recordActionPose(run, foe, foeAttackPose(run, foe), live);
     const front = survivors.filter(x => heroRow(x.h, run) === 'f');
     const rear = survivors.filter(x => heroRow(x.h, run) === 'b');
@@ -1501,9 +1532,9 @@ function advanceFloor(run, heroes, elapsed, live) {
         if (!run.reinforcing) {
           completeWave(run, dungeon, team, live);
           run.segmentCleared = true;
+          team = null; // Experience may have raised a level.
         }
         if (run.t < waveAt(run.w, run)) startReinforcement(run, dungeon, live);
-        team = null;
       } else {
         const clock = run.fight.clock;
         completeWave(run, dungeon, team, live);
@@ -1572,7 +1603,7 @@ function chooseRoute(preview) {
   return sample(pool, Math.random()).seed;
 }
 </script>
-<script>/* Class specializations (proposal in PR #71). Names, effects and numbers are provisional for
+<script data-src="specialization-content.js">/* Class specializations (proposal in PR #71). Names, effects and numbers are provisional for
    direction and Ian; the numbers live in SPECIALIZATION_TUNING in combat.js. */
 const specializationRecords = [
   {schemaVersion:1,rulesVersion:1,id:'warrior-bulwark',baseClassId:'guerreiro',name:{en:'Bulwark'},tradeoff:{en:'Spells aimed at the back line hit the Bulwark instead. Resistance ×1.75, but attack ×0.6.'},effectKey:'bulwark',unlockKey:'class_gate',artKey:'defensiva',homeContexts:['mine-4-5','forest']},
@@ -1591,7 +1622,7 @@ const specializationRecords = [
 // Saves and presets are migrated; running expeditions keep the old IDs and resolve them here.
 const SPECIALIZATION_ALIASES = Object.freeze({'arqueiro-ofensivo':'archer-hunter','arqueiro-defensivo':'archer-warden'});
 </script>
-<script>// The engine registers supported rule keys here as implementations become available.
+<script data-src="specializations.js">// The engine registers supported rule keys here as implementations become available.
 const specializationRuleKeys = {
   effectKeys: ['fixture_effect_a', 'fixture_effect_b', 'archer_opening_burst', 'archer_magic_counter',
     'bulwark', 'berserker', 'hunter', 'warden', 'pyromancer', 'arcanist', 'templar', 'druid', 'stalker', 'executioner'],
@@ -1679,7 +1710,7 @@ const specializationRuleKeys = {
   if (typeof module !== 'undefined' && module.exports) module.exports = {loadSpecializations, eligibleSpecializations, chooseSpecialization, createRespecPolicy, DECLARED_RESPEC_MODES};
 })(globalThis);
 </script>
-<script>// Organized Inventory tab: resource sub-tabs, sorting presets, and persistent manual reordering.
+<script data-src="inventory.js">// Organized Inventory tab: resource sub-tabs, sorting presets, and persistent manual reordering.
 let invReorder = false;
 let invDragKey = null;
 
@@ -1916,7 +1947,7 @@ function invRefreshVisible() {
   document.querySelectorAll('[data-inv-tab]').forEach(tab => { const key = tab.dataset.invTab; const badge = tab.querySelector('b'); if (badge) badge.textContent = counts[key]; });
 }
 </script>
-<script>// Party presets (up to 5 heroes each) with multi-party / raid grouping support.
+<script data-src="presets.js">// Party presets (up to 5 heroes each) with multi-party / raid grouping support.
 const MAX_PARTY_SIZE = 5;
 const escapePresetHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 
@@ -2150,7 +2181,7 @@ function vPresetsPanel(lockedRun) {
   </section>`;
 }
 </script>
-<script>(() => {
+<script data-src="telemetry.js">(() => {
   const newGame = typeof newGamePlaytest !== 'undefined' && newGamePlaytest;
   if (!(minePlaytest || newGame) || typeof document === 'undefined' || typeof localStorage === 'undefined') return;
   const mode = newGame ? 'new-game' : 'mine-checkpoint';
@@ -2302,7 +2333,7 @@ function vPresetsPanel(lockedRun) {
         openMs: 'foreground visible time; includes foreground timer suspensions, which are also reported separately',
         interactionMs: 'foreground focused time in the 60 seconds after a trusted pointer or keyboard input; pointer inspections count as activity but not as decisions',
         offlineElapsedMs: 'wall-clock time since the last save when the game resumed',
-        offlineAppliedMs: 'offline simulation time actually applied to resources and expeditions; capped at 8 hours per catch-up and never multiplied by the visible x20 setting',
+        offlineAppliedMs: 'offline simulation time actually applied to resources and expeditions; capped at 24 hours per catch-up and never multiplied by the visible x20 setting',
         suspendedMs: 'foreground time beyond the first 5 seconds of a delayed timer interval; excluded from decision-gap time',
         decisions: 'accepted explicit expedition sends/retreats, completion-order changes, crafting start/stop, confirmed class/specialization, changed floor, equipment, successful enchant, inventory reorder, and accepted party preset changes; previews, unchanged selections, repeated-floor selections and automatic sends excluded',
         maxDecisionGapMs: 'longest visible foreground interval without an accepted decision; includes time before the first decision and up to export/hide; excludes hidden, offline and suspended time',
@@ -2384,7 +2415,7 @@ function vPresetsPanel(lockedRun) {
   persist();
 })();
 </script>
-<script>const ARTISANS = {
+<script data-src="village.js">const ARTISANS = {
   thurgo: { id: 'thurgo', name: tr(null,'Thurgo'), role: tr(null,'Smith'),
     building: 'forja', stationIcon: ['crafts','frg'], workshop: tr(null,'Forge'), skills: ['frg'], dungeon: 'mina', floor: 5, portrait: 'thurgo' },
   hickton: { id: 'hickton', name: tr(null,'Hickton'), role: tr(null,'Fletcher'),
@@ -2620,7 +2651,7 @@ function vStationPlot(artisan) {
   </section>`;
 }
 </script>
-<script>// Save integrity: schema versioning, migrations, backups and single-writer protection.
+<script data-src="save.js">// Save integrity: schema versioning, migrations, backups and single-writer protection.
 //
 // Two versions are tracked separately:
 // - SAVE_SCHEMA_VERSION changes when the persisted shape changes. Every bump needs a
@@ -2630,7 +2661,8 @@ function vStationPlot(artisan) {
 //   so a run in progress keeps the rules it started with across an update.
 (function (root) {
   const SAVE_SCHEMA_VERSION = 8;
-  const RULES_VERSION = 5;
+  // 6: offline absences of 10 minutes or more are projected from route results (offline.js).
+  const RULES_VERSION = 6;
   const BUILDINGS = ['forja', 'arcoaria', 'alquimista'];
   const MAX_BUILDING_LEVEL = 5;
   const queueCapacity = level => 1 + Number(level >= 3) + Number(level >= 5);
@@ -3022,7 +3054,499 @@ function vStationPlot(artisan) {
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(globalThis);
 </script>
-<script>const $=s=>document.querySelector(s);
+<script data-src="offline.js">// Offline catch-up by segmented projection. No DOM: runs in the page, in Node tools and in a Worker.
+//
+// An expedition run is decided by its route: the forecast simulates ROUTE_COUNT seeded routes
+// and dispatch picks one (win routes with the forecast's chance). Combat on a route is
+// deterministic, so a run can be resolved from the route's recorded result without replaying
+// its ticks. Projection keeps those route results for a segment (same dungeon, floor, party,
+// classes, gear and specializations) instead of re-simulating all routes after every level
+// gained, which is what makes the exact catch-up slow. Loot, route choice and crafting use
+// the shipped rules with a random sequence seeded from the save.
+//
+// Approximation: inside a segment, route results computed at one set of levels are reused at
+// higher levels while the party stays within OFFLINE_PROJECTION.levelBand levels of them, or
+// at any higher level when every route was a clean win (no defeat, no fallen hero).
+
+const OFFLINE_PROJECTION = {
+  exactBelowMs: 10 * 60e3, // Provisional, for Ian to tune: shorter absences use the exact catch-up.
+  levelBand: 1, // Provisional, for Ian to tune: hero/class levels a non-clean segment may drift.
+  refreshRoutes: 4, // Provisional, for Ian to tune: routes re-simulated when a segment drifts past the band.
+  liveTailMs: 10 * 60e3, // One floor (FLOOR_MS): runs ending this close to the end are played exactly (keeps the last report).
+  maxRefreshes: 100, // Provisional, for Ian to tune: past this, route sets stop refreshing (fidelity 'capped').
+  capMs: 24 * 3600e3 // Offline credit limit: 24 h (Ian, docs/decisions.md 2026-12-18; issue #55).
+};
+
+function offlineHash(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return h >>> 0;
+}
+
+function offlineRandom(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), a | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Seeded from the progress in the save, not only its counters: two saves that share a clock,
+// run count and item counter must not share their luck.
+function offlineSeed(state, creditedMs) {
+  return offlineHash(JSON.stringify([state.uid, state.last, state.runs, creditedMs,
+    (state.heroes || []).map(h => [h.id, h.xp, h.cx]), state.mat, state.attempts, state.dg && [state.dg.seed, state.dg.t]]));
+}
+
+const heroLevels = hero => [lvOf(hero.xp), clv(hero)];
+
+function segmentKey(dungeon, floor, roster) {
+  return dungeon.id + '/' + floor + '|' + JSON.stringify(roster.map(h => {
+    const item = slot => { const it = gear(h.eq[slot]); return it ? [it.b, it.t, it.rune || null, Number(it.up) || 0] : null; };
+    return [h.id, h.cls, h.specializationId || null, item('arma'), item('armadura')];
+  }));
+}
+
+// One route of floorPreview, keeping per-hero experience for resolving a run.
+function simulateRoute(dungeon, floor, roster, index) {
+  const seed = initialSeed(dungeon, floor, index);
+  const heroes = roster.map(h => ({ ...h, cx: { ...h.cx }, eq: { ...h.eq } }));
+  const run = makeExpedition(dungeon, floor, heroes, seed);
+  // Count the foes that drop loot exactly as live play does: every foe of each completed wave
+  // (a boss wave can be completed and the run still lost to its reinforcements).
+  const kills = { boss: 0, regular: 0 }, original = completeWave;
+  completeWave = function (r, d, team, live) {
+    for (const foe of r.fight.foes) kills[foe.k === 'boss' ? 'boss' : 'regular']++;
+    return original(r, d, team, live);
+  };
+  let result;
+  try { result = advanceFloor(run, heroes, Infinity, false); } finally { completeWave = original; }
+  const heroXp = heroes.map((h, j) => h.xp - roster[j].xp);
+  const classXp = heroes.map((h, j) => h.cls === 'recruta' ? 0 : (h.cx[h.cls] || 0) - (roster[j].cx[h.cls] || 0));
+  return { seed, index, levels: roster.map(heroLevels), kills, xp: heroXp.reduce((a, b) => a + b, 0), ms: run.t, heroXp, classXp, runXp: run.xp, w: run.w, ok: !!result.outcome,
+    clean: !!result.outcome && heroes.every(h => run.u[h.id].hp > 0) };
+}
+
+// Routes are simulated on demand. A first attempt has no familiarity bonus, so its chance equals
+// the share of winning routes and the dispatched route is uniform over all of them: one route is
+// enough. Later attempts need every route to know the base chance.
+function makeSegment(dungeon, floor, roster) {
+  return { dungeon, floor, levels: roster.map(heroLevels), routes: new Array(ROUTE_COUNT).fill(null), simulated: 0, next: 0 };
+}
+// A route is current while no hero or class level has moved more than the band since it was
+// simulated. A clean win (nobody fell) stays current at higher levels: every hero already got
+// the experience of every wave.
+function routeCurrent(route, roster) {
+  if (route.clean) return roster.every((hero, j) => heroLevels(hero)[0] >= route.levels[j][0]);
+  return roster.every((hero, j) => {
+    const [level, classLevel] = heroLevels(hero), [level0, classLevel0] = route.levels[j];
+    return level - level0 <= OFFLINE_PROJECTION.levelBand && classLevel - classLevel0 <= OFFLINE_PROJECTION.levelBand;
+  });
+}
+function refreshRoute(segment, roster, index) {
+  segment.routes[index] = simulateRoute(segment.dungeon, segment.floor, roster, index);
+  segment.refreshed = (segment.refreshed || 0) + 1;
+  return segment.routes[index];
+}
+// Past the level band, re-simulate a few routes at the current levels (rotating through the
+// route list) instead of all of them: the win share and experience follow the party gradually.
+function refreshSegment(segment, roster) {
+  for (let k = 0; k < OFFLINE_PROJECTION.refreshRoutes; k++) {
+    const index = segment.next;
+    segment.next = (segment.next + 1) % ROUTE_COUNT;
+    if (segment.routes[index]) segment.routes[index] = null, segment.simulated--;
+    segmentRoute(segment, roster, index);
+    segment.refreshed = (segment.refreshed || 0) + 1;
+  }
+  segment.levels = roster.map(heroLevels);
+}
+function segmentRoute(segment, roster, index) {
+  if (!segment.routes[index]) {
+    segment.routes[index] = simulateRoute(segment.dungeon, segment.floor, roster, index);
+    segment.simulated++;
+  }
+  return segment.routes[index];
+}
+function segmentComplete(segment, roster) {
+  for (let i = 0; i < ROUTE_COUNT; i++) segmentRoute(segment, roster, i);
+  const wins = segment.routes.filter(r => r.ok), losses = segment.routes.filter(r => !r.ok);
+  return { wins, losses, base: wins.length * 100 / ROUTE_COUNT };
+}
+const segmentClean = segment => segment.simulated === ROUTE_COUNT && segment.routes.every(r => r.clean);
+
+function segmentStillValid(segment, roster, capped) {
+  if (capped) return true;
+  return roster.every((hero, j) => {
+    const [level, classLevel] = heroLevels(hero), [level0, classLevel0] = segment.levels[j];
+    if (level < level0 || classLevel < classLevel0) return false;
+    return segmentClean(segment) || (level - level0 <= OFFLINE_PROJECTION.levelBand && classLevel - classLevel0 <= OFFLINE_PROJECTION.levelBand);
+  });
+}
+
+// endedAt is when the credited time ends; finished runs are stamped from it (rescue times).
+// onProgress, if given, receives the credited share done so far (0 to 1) after each run.
+function catchUpProjected(elapsedMs, endedAt = S.last, onProgress) {
+  const summary = { creditedMs: elapsedMs, seed: offlineSeed(S, elapsedMs), fidelity: 'projected', segments: 0, refreshes: 0, routes: 0, projectedRuns: 0, exactRuns: 0 };
+  const random = offlineRandom(summary.seed);
+  const segments = new Map();
+  const originalRandom = Math.random, originalPreview = floorPreview, originalChoose = chooseRoute;
+  let chosen = null, left = elapsedMs, queuedTo = 0;
+  // Workshop queues advance with the credited time; crafts that finish before a payout use the
+  // stock from before it, as in stepGameTime.
+  const advanceQueuesTo = time => { stepQueues(time - queuedTo); queuedTo = time; };
+  const rescues = [];
+  const segmentFor = (dungeon, floor, roster) => {
+    const key = segmentKey(dungeon, floor, roster);
+    let segment = segments.get(key);
+    if (!segment) {
+      segment = makeSegment(dungeon, floor, roster);
+      segments.set(key, segment);
+      summary.segments++;
+    } else if (!segmentStillValid(segment, roster, summary.fidelity === 'capped')) {
+      refreshSegment(segment, roster);
+      if (++summary.refreshes >= OFFLINE_PROJECTION.maxRefreshes) summary.fidelity = 'capped';
+    }
+    return segment;
+  };
+  const wasQuiet = quiet;
+  quiet = true;
+  Math.random = random;
+  // Dispatch (send, and finish re-sending) asks for a forecast; serve it from the segment.
+  floorPreview = function (dungeon, floor) {
+    const roster = party();
+    if (!roster.length) return originalPreview(dungeon, floor);
+    const segment = segmentFor(dungeon, floor, roster);
+    const attempts = S.attempts[floorKey(dungeon, floor)] || 0;
+    const nearEnd = left < 2 * OFFLINE_PROJECTION.liveTailMs;
+    if (familiarity(attempts) === 0 && !nearEnd) return { segment, roster, attempts, base: null, bonus: 0, chance: null, wins: [], losses: [] };
+    const { wins, losses, base } = segmentComplete(segment, roster);
+    const bonus = base > 0 ? Math.min(100 - base, familiarity(attempts)) : 0;
+    return { segment, roster, wins, losses, attempts, base, bonus, chance: base + bonus };
+  };
+  chooseRoute = function (preview) {
+    if (preview.chance === null) {
+      // Uniform over all routes: the same distribution as the forecast with no familiarity bonus.
+      const index = Math.floor(Math.random() * ROUTE_COUNT);
+      chosen = segmentRoute(preview.segment, preview.roster, index);
+      if (!routeCurrent(chosen, preview.roster)) chosen = refreshRoute(preview.segment, preview.roster, index);
+      return chosen.seed;
+    }
+    const seed = originalChoose(preview);
+    chosen = [...preview.wins, ...preview.losses].find(route => route.seed === seed);
+    // The win share may come from older levels, but the dispatched route is played at the
+    // party's current levels when it has drifted past the band.
+    if (!routeCurrent(chosen, preview.roster)) chosen = refreshRoute(preview.segment, preview.roster, chosen.index);
+    return seed;
+  };
+  try {
+    while (S.dg && left > 0) {
+      const run = S.dg, route = chosen && run.t === 0 && run.w === 1 && run.seed !== undefined ? chosen : null;
+      chosen = null;
+      if (route && route.ms <= left - OFFLINE_PROJECTION.liveTailMs) {
+        const dungeon = dun(run.d);
+        expeditionParty(run).forEach((hero, j) => {
+          hero.xp += route.heroXp[j] || 0;
+          if (hero.cls !== 'recruta' && route.classXp[j]) add(hero.cx, hero.cls, route.classXp[j]);
+        });
+        const level = lvlD(dungeon, run.f);
+        for (let i = 0; i < route.kills.regular; i++) collectLoot(run, dungeon, { k: 'regular' }, level);
+        for (let i = 0; i < route.kills.boss; i++) collectLoot(run, dungeon, { k: 'boss' }, level);
+        Object.assign(run, { xp: route.runXp, t: route.ms, w: route.w, fight: null, carry: 0 });
+        left -= route.ms;
+        summary.projectedRuns++;
+        advanceQueuesTo(elapsedMs - left);
+        finish(route.ok, false, Math.round(endedAt - left), rescues);
+        if (onProgress) onProgress(1 - left / elapsedMs);
+      } else {
+        const result = advanceFloor(run, expeditionParty(run), left, true);
+        summary.exactRuns++;
+        if (result.outcome === null) break;
+        left = result.remaining;
+        advanceQueuesTo(elapsedMs - left);
+        finish(result.outcome, false, Math.round(endedAt - left), rescues);
+        if (onProgress) onProgress(1 - left / elapsedMs);
+      }
+    }
+    advanceQueuesTo(elapsedMs);
+  } finally {
+    Math.random = originalRandom;
+    floorPreview = originalPreview;
+    chooseRoute = originalChoose;
+    quiet = wasQuiet;
+    previewCache.clear();
+  }
+  for (const segment of segments.values()) summary.routes += segment.simulated + (segment.refreshed || 0);
+  return summary;
+}
+
+// "While you were away" summary (offline plan W5). It compares the save before and after a
+// catch-up, so it is the same whether the page, the worker or the exact replay computed it.
+function returnSnapshot(state) {
+  const { heroes, cl, mat, uid, runs, best } = state;
+  return JSON.parse(JSON.stringify({ heroes: heroes.map(({ id, n, xp, cls, cx }) => ({ id, n, xp, cls, cx })), cl, mat, uid, runs, best, npc: Object.keys(state.npc || {}) }));
+}
+
+function returnSummary(before, after, result) {
+  const was = new Map(before.heroes.map(hero => [hero.id, hero]));
+  const classLevel = hero => hero.cls === 'recruta' ? null : lvOf(hero.cx[hero.cls] || 0);
+  const heroes = after.heroes.map(hero => {
+    const old = was.get(hero.id);
+    return {
+      id: hero.id, name: hero.n, cls: hero.cls, joined: !old,
+      level: [old ? lvOf(old.xp) : null, lvOf(hero.xp)],
+      classLevel: [old && old.cls === hero.cls ? classLevel(old) : null, classLevel(hero)]
+    };
+  }).filter(hero => hero.joined || hero.level[0] !== hero.level[1] || hero.classLevel[0] !== hero.classLevel[1]);
+  const floors = Object.keys(after.cl).filter(id => (after.cl[id] || 0) > (before.cl[id] || 0))
+    .map(id => ({ d: id, from: (before.cl[id] || 0) + 1, to: after.cl[id] }));
+  const materials = [...new Set([...Object.keys(before.mat), ...Object.keys(after.mat)])]
+    .map(k => ({ k, delta: (after.mat[k] || 0) - (before.mat[k] || 0) })).filter(m => m.delta !== 0)
+    .sort((a, b) => b.delta - a.delta || (a.k < b.k ? -1 : 1));
+  const crafted = [];
+  for (const item of after.gear.filter(g => g.u >= before.uid)) {
+    const entry = crafted.find(c => c.b === item.b && c.t === item.t);
+    if (entry) entry.count++;
+    else crafted.push({ b: item.b, t: item.t, count: 1 });
+  }
+  const tally = result.tally || { wins: 0, defeats: 0, retreats: 0 };
+  return {
+    awayMs: result.el, creditedMs: result.off, fidelity: result.summary ? result.summary.fidelity : 'exact',
+    runs: after.runs - before.runs, wins: tally.wins, defeats: tally.defeats, retreats: tally.retreats,
+    heroes, floors, materials, crafted, next: returnNextGoal(after),
+    rescued: Object.keys(after.npc || {}).filter(id => !before.npc.includes(id))
+  };
+}
+
+// The next floor to clear: in the dungeon last played, else the first one not fully cleared.
+function returnNextGoal(state) {
+  const id = state.lastRun?.d || state.sel?.d;
+  const open = d => d && (state.cl[d.id] || 0) < FLOORS;
+  const target = open(DUN.find(d => d.id === id)) ? DUN.find(d => d.id === id) : DUN.find(open);
+  return target ? { d: target.id, f: (state.cl[target.id] || 0) + 1 } : null;
+}
+
+if (typeof module !== 'undefined') module.exports = { OFFLINE_PROJECTION, offlineRandom, offlineHash };
+</script>
+<script data-src="offline-worker.js">// Runs long offline catch-ups in a Web Worker so the page never blocks while they compute.
+// The worker loads the page's own rule scripts with stand-ins for the few page objects they touch
+// while loading, then runs catchUpCompute (game.js) on a copy of the save. The result is the same
+// as a run on the page: the projection draws only from its own seeded generator (offline.js).
+// game.js falls back to the page when Worker is missing or anything here fails.
+
+const OFFLINE_WORKER = {
+  // Provisional, for Ian to tune
+  timeoutMs: 60e3, // A worker that has not answered by then is abandoned for the page.
+  progressMs: 100, // Shortest interval between progress messages.
+};
+// Page-only scripts: telemetry and the return screen run on the page, and this file hosts the worker.
+const OFFLINE_WORKER_SKIP = new Set(['telemetry.js', 'offline-worker.js', 'return-screen.js']);
+let offlineWorkerSources = null;
+
+// The single-file build inlines scripts and marks each with data-src (tools/build_playtest.py).
+function offlineScriptName(script) {
+  const name = script.dataset?.src || (script.getAttribute('src') || '').split(/[?#]/)[0].split('/').pop();
+  return /^[\w-]+\.js$/.test(name) && !OFFLINE_WORKER_SKIP.has(name) ? name : null;
+}
+
+// Rule script sources in page order. Fetching fails on file:// pages; the page then catches up
+// itself, which is why the failure is kept rather than retried.
+function loadOfflineWorkerSources() {
+  offlineWorkerSources ??= Promise.all([...document.querySelectorAll('script')].map(script => {
+    if (!offlineScriptName(script)) return null;
+    if (!script.src) return script.textContent;
+    return fetch(script.src).then(response => {
+      if (!response.ok) throw Error(`${script.src}: ${response.status}`);
+      return response.text();
+    });
+  })).then(sources => sources.filter(source => source !== null));
+  return offlineWorkerSources;
+}
+
+// Runs inside the worker (serialized with toString), so it must not use anything from outside.
+function offlineWorkerStandIns(env) {
+  const element = () => ({ dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} }, addEventListener() {}, setAttribute() {} });
+  const elements = new Map(), storage = new Map(Object.entries(env.storage));
+  return {
+    document: {
+      hidden: true, documentElement: { lang: env.lang, dataset: env.dataset }, addEventListener() {},
+      querySelector(selector) {
+        if (!elements.has(selector)) elements.set(selector, element());
+        return elements.get(selector);
+      },
+      querySelectorAll() { return []; }
+    },
+    window: { addEventListener() {} },
+    localStorage: {
+      getItem: key => storage.has(key) ? storage.get(key) : null,
+      setItem: (key, value) => storage.set(key, String(value)),
+      removeItem: key => storage.delete(key)
+    },
+    location: { search: env.search, reload() {} }
+  };
+}
+
+// The worker program. The rule scripts share one function scope, as they share the global scope
+// on the page, so offline.js sees game.js's S. offlineWorkerHosted tells game.js not to start.
+function offlineWorkerProgram(sources, env) {
+  return `const offlineStandIns = (${offlineWorkerStandIns})(${JSON.stringify(env)});
+(function (document, window, localStorage, location, offlineWorkerHosted) {
+${sources.join('\n;\n')}
+;self.onmessage = event => {
+  try {
+    S = JSON.parse(event.data.state);
+    let sent = 0;
+    const result = catchUpCompute(event.data.now, progress => {
+      const now = Date.now();
+      if (now - sent < ${OFFLINE_WORKER.progressMs}) return;
+      sent = now;
+      self.postMessage({ progress });
+    });
+    self.postMessage({ state: JSON.stringify(S), result });
+  } catch (error) {
+    self.postMessage({ error: String(error && error.stack || error) });
+  }
+};
+})(offlineStandIns.document, offlineStandIns.window, offlineStandIns.localStorage, offlineStandIns.location, true);
+`;
+}
+
+function offlineWorkerEnv() {
+  return {
+    search: location.search, lang: document.documentElement.lang,
+    dataset: { ...document.documentElement.dataset }, storage: { [languageKey]: language }
+  };
+}
+
+// Resolves with {state, result} as catchUpCompute leaves them in the worker; onProgress gets 0 to 1.
+// Checked before going asynchronous, so hosts without workers (Node tools, old WebViews) catch up
+// synchronously as before.
+function offlineWorkerAvailable() {
+  return typeof Worker === 'function' && typeof Blob === 'function' && typeof URL?.createObjectURL === 'function';
+}
+
+function runOfflineWorker(state, now, onProgress) {
+  if (!offlineWorkerAvailable()) return Promise.reject(Error('Web Workers are not available'));
+  return loadOfflineWorkerSources().then(sources => new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(new Blob([offlineWorkerProgram(sources, offlineWorkerEnv())], { type: 'text/javascript' }));
+    let worker;
+    const settle = (callback, value) => {
+      clearTimeout(timer);
+      worker?.terminate();
+      URL.revokeObjectURL(url);
+      callback(value);
+    };
+    const timer = setTimeout(() => settle(reject, Error('Offline worker timed out')), OFFLINE_WORKER.timeoutMs);
+    try { worker = new Worker(url); }
+    catch (error) { settle(reject, error); return; }
+    worker.onmessage = ({ data }) => {
+      if (data.progress != null) { onProgress?.(data.progress); return; }
+      if (data.error) { settle(reject, Error(data.error)); return; }
+      settle(resolve, { state: JSON.parse(data.state), result: data.result });
+    };
+    worker.onerror = event => {
+      event.preventDefault?.();
+      settle(reject, Error(event.message || 'Offline worker failed'));
+    };
+    worker.postMessage({ state, now });
+  }));
+}
+
+if (typeof module !== 'undefined') module.exports = { offlineWorkerProgram, offlineScriptName, OFFLINE_WORKER };
+</script>
+<script data-src="return-screen.js">// "While you were away" screen (offline plan W5, dossier §7). It shows the summary that
+// returnSummary (offline.js) builds from the save before and after a catch-up.
+
+const RETURN_SCREEN = {
+  // Provisional, for Ian to tune
+  minAwayMs: 60e3, // Shorter absences show no screen.
+  maxMaterials: 8, // Material changes listed before "and N more".
+};
+
+function returnDuration(ms) {
+  const minutes = Math.round(ms / 60000), hours = Math.floor(minutes / 60), rest = minutes % 60;
+  if (!hours) return `${numberLabel(minutes)} ${tr(null, 'min')}`;
+  return rest ? `${numberLabel(hours)} ${tr(null, 'h')} ${numberLabel(rest)} ${tr(null, 'min')}` : `${numberLabel(hours)} ${tr(null, 'h')}`;
+}
+
+const returnSigned = n => (n > 0 ? '+' : '') + numberLabel(n);
+const returnLevels = ([from, to]) => from == null ? numberLabel(to) : `${numberLabel(from)} → ${numberLabel(to)}`;
+
+// The station the player most likely wants next: rescued artisans, new heroes or levels, then
+// crafted gear, then the dungeon.
+function returnStation(summary) {
+  if (summary.rescued.length) return { tab: 'vila', label: tr(null, 'See the village') };
+  if (summary.heroes.length) return { tab: 'herois', label: tr(null, 'See heroes') };
+  if (summary.crafted.length) return { tab: 'inventario', label: tr(null, 'See inventory') };
+  return { tab: 'masmorra', label: tr(null, 'See the dungeon') };
+}
+
+function returnScreenHtml(summary) {
+  const section = (title, body) => body ? `<section class="rs-section"><h3>${title}</h3>${body}</section>` : '';
+  const list = items => items.length ? `<ul class="rs-list">${items.map(item => `<li>${item}</li>`).join('')}</ul>` : '';
+  const time = summary.creditedMs < summary.awayMs
+    ? `${returnDuration(summary.awayMs)} · ${tr(null, 'credited')} ${returnDuration(summary.creditedMs)} (${tr(null, 'limit')})`
+    : returnDuration(summary.awayMs);
+  const stats = summary.runs ? `<div class="rs-stats">${[
+    [summary.runs, tr(null, 'Expeditions')], [summary.wins, tr(null, 'Wins')], [summary.defeats, tr(null, 'Defeats')]
+  ].map(([n, label]) => `<div class="kpi"><b>${numberLabel(n)}</b><span>${label}</span></div>`).join('')}</div>` : '';
+  const floors = list(summary.floors.map(f => `${dun(f.d).n} · ${tr('Andar', 'Floor')} ${f.from === f.to ? f.to : `${f.from}–${f.to}`}`));
+  const heroes = list(summary.heroes.map(hero => {
+    if (hero.joined) return `<b>${hero.name}</b> · ${tr(null, 'joined the roster')}`;
+    const parts = [];
+    if (hero.level[0] !== hero.level[1]) parts.push(`${tr(null, 'level')} ${returnLevels(hero.level)}`);
+    if (hero.classLevel[1] != null && hero.classLevel[0] !== hero.classLevel[1]) parts.push(`${CL[hero.cls].n} ${returnLevels(hero.classLevel)}`);
+    return `<b>${hero.name}</b> · ${parts.join(' · ')}`;
+  }));
+  const rescued = list(summary.rescued.map(id => typeof ARTISANS !== 'undefined' && ARTISANS[id] ? `<b>${ARTISANS[id].name}</b>${ARTISANS[id].role ? ' · ' + ARTISANS[id].role : ''}` : id));
+  const shown = summary.materials.slice(0, RETURN_SCREEN.maxMaterials), hidden = summary.materials.length - shown.length;
+  const materials = shown.length ? `<p class="rs-chips">${shown.map(m => `<span class="rs-chip ${m.delta < 0 ? 'rs-spent' : ''}">${returnSigned(m.delta)} ${nm(m.k)}</span>`).join('')}${
+    hidden > 0 ? `<span class="rs-chip">${tr(null, 'and')} ${numberLabel(hidden)} ${tr(null, 'more')}</span>` : ''}</p>` : '';
+  const crafted = list(summary.crafted.map(item => `${iname(item.b, item.t)} ×${numberLabel(item.count)}`));
+  const next = summary.next ? `<p class="rs-next"><b>${tr(null, 'Next goal')}</b> · ${dun(summary.next.d).n} · ${tr('Andar', 'Floor')} ${summary.next.f}</p>` : '';
+  const note = summary.fidelity === 'capped' ? `<p class="hint">${tr(null, 'Long absence summarized.')}</p>` : '';
+  const station = returnStation(summary);
+  return `<div class="rs-card" role="dialog" aria-modal="true" aria-labelledby="rs-title">
+<h2 id="rs-title">${tr(null, 'While you were away')}</h2><p class="rs-time">${time}</p>
+${stats}${section(tr(null, 'Floors cleared'), floors)}${section(tr(null, 'Artisans rescued'), rescued)}${section(tr(null, 'Heroes'), heroes)}
+${section(tr(null, 'Materials'), materials)}${section(tr(null, 'Crafted'), crafted)}${next}${note}
+<div class="rs-actions"><button type="button" class="btn rs-go" data-return-go="${station.tab}">${station.label}</button><button type="button" class="btn ghost" data-return-close="1">${tr(null, 'Continue')}</button></div></div>`;
+}
+
+function closeReturnScreen(action) {
+  const panel = $('#return-screen');
+  if (!panel || panel.hidden) return;
+  panel.hidden = true;
+  panel.innerHTML = '';
+  window.playtestTelemetry?.event('return_screen_action', { action });
+}
+
+// Returns false when the absence is too short or the page has no panel, so the toast shows.
+function showReturnScreen(summary) {
+  const panel = $('#return-screen');
+  if (!panel || summary.awayMs < RETURN_SCREEN.minAwayMs) return false;
+  panel.innerHTML = returnScreenHtml(summary);
+  panel.hidden = false;
+  if (!panel.dataset.ready) {
+    panel.dataset.ready = '1';
+    panel.addEventListener('click', event => {
+      const button = event.target.closest?.('button');
+      if (button?.dataset.returnGo) {
+        closeReturnScreen(button.dataset.returnGo);
+        navigateToTab(button.dataset.returnGo);
+      } else if (button?.dataset.returnClose || event.target === panel) closeReturnScreen('close');
+    });
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') closeReturnScreen('close'); });
+  }
+  panel.querySelector?.('.rs-go')?.focus?.();
+  window.playtestTelemetry?.event('return_screen_view', {
+    awayMs: summary.awayMs, creditedMs: summary.creditedMs, runs: summary.runs, fidelity: summary.fidelity
+  });
+  return true;
+}
+</script>
+<script data-src="game.js">const $=s=>document.querySelector(s);
 const SK={frg:tr('Forja', 'Smithing'),arc:tr('Arcoaria', 'Fletching'),enc:tr('Artesanato Arcano', 'Arcane Crafting'),runa:tr('Encantamento','Enchanting')};
 const SKC={frg:'min',arc:'wc',enc:'ext',runa:'ext'};
 const ENCHANT_HINT=tr('Vença um andar para trazer um reagente da masmorra. Use-o em uma arma fabricada.','Clear a floor to bring back its dungeon reagent. Use it on a crafted weapon.');
@@ -3116,8 +3640,12 @@ function specializationName(id, locale = language) {
 }
 const ICON={luta:'<path d="M5 19l4-4M7 13l4 4M10 14L20 4V3h-1L9 13"/>',boss:'<path d="M3 18h18L19 7l-4 5-3-7-3 7-4-5z"/><path d="M3 21h18"/>',veio:'<path d="M4 20l9-9"/><path d="M6 8c4-4 9-4 13 0-3-1-6-1-9 1"/>',bau:'<rect x="3" y="9" width="18" height="11" rx="1"/><path d="M3 13h18M5 9c0-4 14-4 14 0M12 12v3"/>',fonte:'<path d="M12 3c4 6 6 9 6 12a6 6 0 0 1-12 0c0-3 2-6 6-12z"/>'};
 
-const xpAt=L=>L<=1?0:Math.floor(40*(Math.pow(1.115,L-1)-1)/.115);
-const lvOf=x=>{let L=1;while(L<99&&x>=xpAt(L+1))L++;return L};
+// Experience curve. Levels and stats are looked up many times per combat tick and per crafted
+// item, so serve the curve from a table; lvOf's binary search returns the same level as a scan.
+const xpCurve=L=>L<=1?0:Math.floor(40*(Math.pow(1.115,L-1)-1)/.115);
+const XP_TABLE=Array.from({length:101},(_,L)=>xpCurve(L));
+const xpAt=L=>L>=0&&L<=100&&(L|0)===L?XP_TABLE[L]:xpCurve(L);
+const lvOf=x=>{let lo=1,hi=99;while(lo<hi){const m=(lo+hi+1)>>1;if(x>=XP_TABLE[m])lo=m;else hi=m-1}return lo};
 const pct=x=>{const l=lvOf(x);return(x-xpAt(l))/(xpAt(l+1)-xpAt(l))*100};
 const nm=k=>k==='shard'?tr(null,'Gear shard'):MAT[k]?MAT[k].n:RARE[k]||REAGENTS[k]||k;
 const mc=k=>MAT[k]?'c-'+({ore:'min',wood:'wc',gem:'ext'}[MAT[k].group]):'c-rr';
@@ -3443,6 +3971,7 @@ function stepGameTime(elapsed, endedAt = Date.now(), speed = 1) {
 }
 
 function finish(ok, abort, clearedAt = Date.now(), rescues = null) {
+  if (offlineTally) offlineTally[abort ? 'retreats' : ok ? 'wins' : 'defeats']++;
   const R = S.dg, D = dun(R.d), bank = {};
   if (abort) closeWaveReport(R,false);
   window.playtestTelemetry?.expeditionResult({dungeon:R.d,floor:R.f,outcome:abort?'retreat':ok?'win':'defeat',gameMs:R.t,wave:R.w,offline:quiet});
@@ -3475,6 +4004,7 @@ function finish(ok, abort, clearedAt = Date.now(), rescues = null) {
   send(R.d,S.then==='proximo'&&ok?Math.min(FLOORS,R.f+1):R.f,false);
 }
 document.addEventListener('change',e=>{
+  if(catchingUp)return;
   if(e.target.id==='then'){const changed=S.then!==e.target.value;S.then=e.target.value;if(changed)window.playtestTelemetry?.decision('expedition_completion_order');save()}
   if(e.target.id==='fast'){S.fast=e.target.checked;render();save()}
 });
@@ -4039,24 +4569,62 @@ function importSaveCode(text){
   S=incoming;selectedWeapon=null;pendingSpecialization=null;pendingUpgrade=null;selectQueueRecipe(null);equipmentMenu=null;
   syncHeroes();return{ok:true}
 }
-function save(){SaveSystem.markClock(S,Date.now());return saveStore.save(S)}
+// While a worker catch-up is pending nothing is written, so closing the tab loses nothing: the
+// next open recomputes the same deterministic result.
+function save(){if(catchingUp)return false;SaveSystem.markClock(S,Date.now());return saveStore.save(S)}
 function load(){return saveStore.load()}
-function catchUp(now){
+let lastCatchUp=null; // Summary of the last projected catch-up, for the return screen. Not saved.
+let offlineTally=null; // Expedition outcomes during a catch-up, for the return screen.
+let catchingUp=false; // A worker catch-up is pending: no ticks, input or saves until it is applied.
+const offlineCredit=el=>Math.min(el,OFFLINE_PROJECTION.capMs);
+// Advances S over the time away and returns {el,off,summary,tally}, or null when no time passed.
+// The page and the offline worker (offline-worker.js) both run this.
+function catchUpCompute(now,onProgress){
   const el=SaveSystem.offlineElapsed(S,now);SaveSystem.markClock(S,now);
-  if(el===0)return;
-  const m0={...S.mat},b0=S.best,off=Math.min(el,8*3600e3);
-  const npcBefore = new Set(Object.keys(S.npc));
-  try{SaveSystem.applyAtomically(()=>S,v=>{S=v},()=>{quiet=true;stepGameTime(off,now-el+off)})}
-  catch(e){console.error(e);saveStore.notify('offline-failed');return}
-  finally{quiet=false}
+  if(el===0)return null;
+  const off=offlineCredit(el),endedAt=now-el+off,tally=offlineTally={wins:0,defeats:0,retreats:0};let summary=null;
+  // Short absences replay every tick; longer ones are projected from route results (offline.js).
+  try{SaveSystem.applyAtomically(()=>S,v=>{S=v},()=>{if(off<OFFLINE_PROJECTION.exactBelowMs){quiet=true;stepGameTime(off,endedAt)}else summary=catchUpProjected(off,endedAt,onProgress)})}
+  finally{quiet=false;offlineTally=null}
+  return{el,off,summary,tally};
+}
+function catchUpReport(result,before){
+  const {el,off}=result,m0=before.mat,b0=before.best;lastCatchUp=result.summary;heroDirty=true;
   window.playtestTelemetry?.offlineApplied(el,off);
+  // The return screen (return-screen.js) replaces the toast for absences it covers.
+  if(typeof showReturnScreen==='function'&&showReturnScreen(returnSummary(before,S,result)))return;
   const g=Object.keys(S.mat).filter(k=>(S.mat[k]||0)!==(m0[k]||0)).map(k=>{const x=(S.mat[k]||0)-(m0[k]||0);return(x>0?'+':'')+x+' '+nm(k)});
   if(S.best>b0)g.unshift(`${S.best-b0} ${tr("andar(es) concluído(s)","floor(s) cleared")}`);
-  const rescues = rescueNotice(Object.keys(S.npc).filter(id => !npcBefore.has(id)));
+  const rescues = rescueNotice(Object.keys(S.npc).filter(id => !before.npc.includes(id)));
   if(rescues)g.push(rescues);
   if((el>5000||rescues)&&g.length)setTimeout(()=>toast(`${tr("Tempo fora","Time away")} · ${Math.round(off/60000)} min · ${g.join(', ')}`),300);
 }
-document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.disabled)return;const d=b.dataset;
+function catchUp(now){
+  const before=returnSnapshot(S);let result;
+  try{result=catchUpCompute(now)}
+  catch(e){console.error(e);saveStore.notify('offline-failed');return}
+  if(result)catchUpReport(result,before);
+}
+function showReturning(progress){
+  const panel=$('#returning');if(!panel)return;
+  panel.hidden=progress==null;
+  if(progress!=null)panel.textContent=`${tr(null,'Returning…')} ${Math.floor(progress*100)}%`;
+}
+// Long absences run in a worker so the page stays responsive, and the result is applied in one
+// step. Without a worker, or if it fails, the same catch-up runs here. done() runs after either.
+function catchUpThen(now,done){
+  const el=SaveSystem.offlineElapsed(S,now);
+  if(typeof runOfflineWorker!=='function'||typeof offlineWorkerAvailable==='function'&&!offlineWorkerAvailable()||offlineCredit(el)<OFFLINE_PROJECTION.exactBelowMs){catchUp(now);done();return}
+  const before=returnSnapshot(S),{last,clockHigh}=S;
+  catchingUp=true;showReturning(0);render();
+  runOfflineWorker(JSON.stringify(S),now,showReturning).then(reply=>{
+    // An import, a reset or another tab changed the save meanwhile: the result no longer applies.
+    if(S.last!==last||S.clockHigh!==clockHigh||saveStore.suspended)return;
+    S=reply.state;if(reply.result)catchUpReport(reply.result,before);
+  },error=>{console.warn('Offline worker failed; catching up on the page.',error);catchUp(now)})
+    .finally(()=>{catchingUp=false;showReturning(null);done()});
+}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.disabled||catchingUp)return;const d=b.dataset;
   if(saveStore.suspended){toast(saveNoticeText('other-session'));return}
   if(d.eqOpen){equipmentMenu={heroId:Number(d.h),slot:d.eqOpen};equipmentMenuFocus=null;if(!equipmentHistoryOpen){history.pushState({...history.state,equipmentBag:true},'');equipmentHistoryOpen=true}render();($(`[data-eq-select][data-h="${d.h}"]`)||$(`[data-eq-cancel="${d.h}"]`))?.focus?.();return}
   if(d.eqCancel){const id=Number(d.eqCancel),slot=equipmentMenu?.slot;closeEquipmentMenu();equipmentMenuFocus=null;render();$(`[data-eq-open][data-h="${id}"][data-eq-open="${slot}"]`)?.focus?.();return}
@@ -4144,6 +4712,7 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Escape'&&equipmentMenu){e.preventDefault();const {heroId,slot}=closeEquipmentMenu();equipmentMenuFocus=null;render();$(`[data-eq-open][data-h="${heroId}"][data-eq-open="${slot}"]`)?.focus?.()}});
 window.addEventListener('popstate',()=>{const wasPending=!!pendingUpgrade;pendingUpgrade=null;if(!equipmentMenu){if(wasPending)render();return}const {heroId,slot}=equipmentMenu;equipmentMenu=null;equipmentHistoryOpen=false;equipmentMenuFocus=null;render();$(`[data-eq-open][data-h="${heroId}"][data-eq-open="${slot}"]`)?.focus?.()});
 document.addEventListener('change',e=>{
+  if(catchingUp)return;
   if(e.target.dataset?.queueAmount!==undefined){pendingQueueAmount=Number(e.target.value);return}
   if(e.target.dataset?.queueTarget!==undefined){pendingQueueTarget=e.target.value===''?null:Number(e.target.value);return}
   if(e.target.id==='enchant-weapon'){selectedWeapon=Number(e.target.value);render();$('#enchant-weapon')?.focus();return}
@@ -4154,7 +4723,7 @@ document.addEventListener('change',e=>{
 document.addEventListener('dragstart',e=>{const card=e.target.closest?.('[data-inv-drag]');if(!card||typeof invDragKey==='undefined')return;invDragKey=card.dataset.invDrag;card.classList.add('dragging')});
 document.addEventListener('dragend',e=>{const card=e.target.closest?.('[data-inv-drag]');card?.classList.remove('dragging');if(typeof invDragKey!=='undefined')invDragKey=null});
 document.addEventListener('dragover',e=>{if(typeof invDragKey!=='undefined'&&invDragKey&&e.target.closest?.('[data-inv-drag]'))e.preventDefault()});
-document.addEventListener('drop',e=>{const card=e.target.closest?.('[data-inv-drag]');if(!card||typeof invMoveTo!=='function'||!invDragKey)return;e.preventDefault();const toKey=card.dataset.invDrag;const fromKey=invDragKey;invDragKey=null;if(invMoveTo(S.invTab,fromKey,toKey))render()});
+document.addEventListener('drop',e=>{const card=e.target.closest?.('[data-inv-drag]');if(!card||catchingUp||typeof invMoveTo!=='function'||!invDragKey)return;e.preventDefault();const toKey=card.dataset.invDrag;const fromKey=invDragKey;invDragKey=null;if(invMoveTo(S.invTab,fromKey,toKey))render()});
 function setupSaveTransfer(){
   const panel=$('#save-transfer'),code=$('#save-code'),apply=$('#save-apply'),file=$('#save-file');
   $('#save-export').textContent=english('Export save');
@@ -4220,16 +4789,16 @@ $('#reset').addEventListener('click', e => {
 function start(d){S=d&&d.heroes&&d.cl?SaveSystem.migrate(d,{defaults:fresh,initialSeed:(id,f)=>initialSeed(dun(id),f,0)}).save:load()||initialGame();
   saveStore.claim();
   if (minePlaytest && paceOne) S.fast = false;
-  catchUp(Date.now());save();
-  syncHeroes();render();$('#fast').checked=!!S.fast;
-  let prev=Date.now(),cnt=0,paused=!!document.hidden,queueRefreshPending=false;
+  const now=Date.now();
+  let prev=now,cnt=0,paused=!!document.hidden,queueRefreshPending=false;
+  catchUpThen(now,()=>{save();syncHeroes();render();$('#fast').checked=!!S.fast});
   const pause=()=>{if(paused)return;paused=true;save()};
-  const resume=()=>{if(!paused||saveStore.suspended)return;paused=false;const now=Date.now();catchUp(now);prev=now;save();render();$('#fast').checked=!!S.fast};
+  const resume=()=>{if(!paused||saveStore.suspended||catchingUp)return;paused=false;const now=Date.now();prev=now;catchUpThen(now,()=>{save();render();$('#fast').checked=!!S.fast})};
   document.addEventListener('visibilitychange',()=>document.hidden?pause():resume());
   window.addEventListener('pagehide',pause);
   window.addEventListener('storage',saveStore.onStorage);
   window.addEventListener('pageshow',()=>{if(!document.hidden)resume()});
-  setInterval(()=>{if(paused||document.hidden||saveStore.suspended)return;const now=Date.now(),dt=Math.min(5000,Math.max(0,now-prev));prev=now;SaveSystem.markClock(S,now);
+  setInterval(()=>{if(catchingUp||paused||document.hidden||saveStore.suspended)return;const now=Date.now(),dt=Math.min(5000,Math.max(0,now-prev));prev=now;SaveSystem.markClock(S,now);
     const previousQueueCount=runningQueueCount(),had=S.dg,previousFight=had?.fight,previousWave=had?.w;let re=false;
     const n=stepGameTime(dt,now,S.fast?20:1);
     const queuesChanged=n>0||runningQueueCount()!==previousQueueCount;
@@ -4250,8 +4819,8 @@ function start(d){S=d&&d.heroes&&d.cl?SaveSystem.migrate(d,{defaults:fresh,initi
     if(++cnt%50===0||(had&&had!==S.dg))save()},100);
 }
 setupLanguage();
-setupSaveTransfer();
-start();
+// The offline worker loads these rules too, but only to run catchUpCompute.
+if(typeof offlineWorkerHosted==='undefined'){setupSaveTransfer();start()}
 </script>
 </body>
 </html>
